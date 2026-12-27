@@ -1,0 +1,215 @@
+/// The one game moment every concept shows, built as solid parts: logo, scores, ladder shelf,
+/// aimed cookie, jar and pile, and the counter with the controls on its front.
+namespace bloodshot.concepts
+
+pub const WALL_Z: f32 = -2.4
+pub const SHELF_Z: f32 = -1.72
+pub const COUNTER_Y: f32 = -5.47
+pub const FRONT_Z: f32 = 1.35
+pub const JAR_W: f32 = 2.92
+pub const JAR_D: f32 = 1.12
+pub const JAR_WALL: f32 = 0.11
+
+pub const AIM_X: f32 = 250.0
+pub const AIM_Y: f32 = 343.0
+
+/// Dessert parts placed on a stage pixel.
+pub fn seat(mut out: Vec<Part>, body: [Part], x: f32, y: f32, z: f32, turn: f32, scale: f32) {
+    let base = place(x, y, z, turn, scale)
+    for p in body { out.push(Part { mesh: p.mesh, role: p.role, xf: base.compose(p.xf) }) }
+}
+
+/// A flat piece given in scene units around a stage pixel.
+pub fn tag(mut out: Vec<Part>, mut k: Kitchen, cuts: [Cut], role: Role, x: f32, y: f32, z: f32, depth: f32, bevel: f32) {
+    let id = k.add_thin(slab_of(cuts, depth, bevel))
+    out.push(Part { mesh: id, role, xf: place(x, y, z, 0.0, 1.0) })
+}
+
+/// Lettering and icons get a gentler lump than the food.
+pub fn Kitchen.add_thin(mut k: Kitchen, move m: bloodshot.Mesh3D) -> bloodshot.MeshId {
+    let was = k.lump
+    k.lump = was * 0.3
+    let id = k.add(move m)
+    k.lump = was
+    id
+}
+
+pub struct Cast { pub food: Vec<Vec<Part>> }
+
+pub fn cast_of(mut k: Kitchen) -> Cast {
+    let food: Vec<Vec<Part>> = []
+    for t in 0..9 { food.push(dessert(mut k, t)) }
+    Cast { food: move food }
+}
+
+/// Everything edible: ladder, aimed piece, pile and the next piece.
+pub fn edible(mut out: Vec<Part>, cast: Cast) {
+    ladder(mut out, cast)
+    jarful(mut out, cast)
+    upcoming(mut out, cast)
+}
+
+/// The nine tiers along the shelf.
+pub fn ladder(mut out: Vec<Part>, cast: Cast) {
+    for t in 0..9 {
+        let s = ladder_scale(t)
+        seat(mut out, cast.food[t], ladder_x(t), 226.0 - body_h(t) * s * 0.5, SHELF_Z + 0.1, 0.0, s)
+    }
+}
+
+/// The aimed cookie and the pile, at full size.
+pub fn jarful(mut out: Vec<Part>, cast: Cast) {
+    seat(mut out, cast.food[2], AIM_X, AIM_Y, 0.0, 0.0, 1.0)
+    for i in pile() { seat(mut out, cast.food[i.tier], i.x, i.y, 0.0, i.turn, 1.0) }
+}
+
+pub fn upcoming(mut out: Vec<Part>, cast: Cast) {
+    seat(mut out, cast.food[3], 84.0, 1392.0, FRONT_Z + 0.32, 0.0, 0.5)
+}
+
+/// The two-line logo as solid letters on a merged backing shape.
+pub fn logo(mut out: Vec<Part>, mut k: Kitchen, z: f32) {
+    let a = shift_cuts(text_cuts("Dessert", .Title, 0.66, 0.012), -0.18, 0.12, 0.075, 1.0)
+    let b = shift_cuts(text_cuts("Drop", .Title, 0.98, 0.012), 0.27, -0.74, 0.075, 1.0)
+    let both: Vec<Cut> = []
+    for c in shift_cuts(a, 0.0, 0.0, 0.0, 1.0) { both.push(solid([p for p in c.outer])) }
+    for c in shift_cuts(b, 0.0, 0.0, 0.0, 1.0) { both.push(solid([p for p in c.outer])) }
+    tag(mut out, mut k, halo(both, 0.085, 0.012), .LogoBack, 150.0, 82.0, z, 0.14, 0.05)
+    tag(mut out, mut k, a, .LogoTop, 150.0, 82.0, z + 0.12, 0.13, 0.034)
+    tag(mut out, mut k, b, .LogoBig, 150.0, 82.0, z + 0.12, 0.16, 0.045)
+}
+
+priv fn plaque(mut out: Vec<Part>, mut k: Kitchen, x: f32, head: str, value: str) {
+    let z = WALL_Z + 0.06
+    tag(mut out, mut k, [box_cut(0.0, 0.0, 1.22, 0.86, 0.24, 0.0)], .CardRim, x, 68.0, z, 0.12, 0.05)
+    tag(mut out, mut k, [box_cut(0.0, 0.0, 1.10, 0.74, 0.19, 0.0)], .Card, x, 68.0, z + 0.1, 0.06, 0.025)
+    tag(mut out, mut k, text_cuts(head, .Ui, 0.215, 0.01), .TextSoft, x, 55.0, z + 0.15, 0.035, 0.008)
+    tag(mut out, mut k, text_cuts(value, .Ui, 0.4, 0.005), .Text, x, 92.0, z + 0.15, 0.045, 0.012)
+}
+
+priv fn badge(mut out: Vec<Part>, mut k: Kitchen, x: f32, y: f32, value: str) {
+    let z = FRONT_Z + 0.26
+    tag(mut out, mut k, [round_cut(0.0, 0.0, 0.165, 0.165, 48)], .Badge, x, y, z, 0.09, 0.035)
+    tag(mut out, mut k, text_cuts(value, .Ui, 0.23, 0.0), .BadgeText, x, y + 8.0, z + 0.08, 0.035, 0.008)
+}
+
+priv fn perk(mut out: Vec<Part>, mut k: Kitchen, x: f32, rim: Role, value: str) {
+    tag(mut out, mut k, [round_cut(0.0, 0.0, 0.43, 0.43, 72)], rim, x, 1392.0, FRONT_Z, 0.16, 0.05)
+    tag(mut out, mut k, [round_cut(0.0, 0.0, 0.35, 0.35, 72)], .PerkFace, x, 1392.0, FRONT_Z + 0.14, 0.05, 0.02)
+    badge(mut out, mut k, x + 32.0, 1420.0, value)
+}
+
+priv fn spun(x: f32, y: f32, c: f32, s: f32) -> bloodshot.Point2 { bloodshot.pt2(x * c - y * s, x * s + y * c) }
+
+/// Broom pieces around the origin, about 0.5 tall.
+pub fn broom() -> (Cut, Cut, Cut) {
+    let t = -0.62f32
+    let c = std.f32.cos(t)
+    let s = std.f32.sin(t)
+    let brush: Vec<bloodshot.Point2> = [spun(-0.07, -0.02, c, s), spun(-0.14, -0.27, c, s), spun(-0.08, -0.25, c, s), spun(-0.045, -0.285, c, s), spun(0.0, -0.255, c, s), spun(0.045, -0.285, c, s), spun(0.08, -0.25, c, s), spun(0.14, -0.27, c, s), spun(0.07, -0.02, c, s)]
+    (box_cut(0.0 - s * 0.14, c * 0.14, 0.045, 0.3, 0.02, t), box_cut(s * 0.0, 0.0, 0.16, 0.065, 0.025, t), solid(move brush))
+}
+
+pub fn arrow() -> Cut {
+    poly_cut([-0.095, -0.24, 0.095, -0.24, 0.095, 0.0, 0.225, 0.0, 0.0, 0.25, -0.225, 0.0, -0.095, 0.0])
+}
+
+pub fn controls(mut out: Vec<Part>, mut k: Kitchen) {
+    let z = FRONT_Z
+    // up next
+    tag(mut out, mut k, [scallop_cut(0.0, 0.0, 0.495, 0.045, 20)], .PlateTrim, 84.0, 1392.0, z, 0.06, 0.02)
+    tag(mut out, mut k, [round_cut(0.0, 0.0, 0.41, 0.41, 72)], .Plate, 84.0, 1392.0, z + 0.05, 0.05, 0.02)
+    tag(mut out, mut k, text_cuts("Up next", .Ui, 0.215, 0.012), .Label, 84.0, 1464.0, z, 0.05, 0.01)
+    // coins
+    tag(mut out, mut k, [box_cut(0.0, 0.0, 1.18, 0.54, 0.26, 0.0)], .Pill, 229.0, 1392.0, z, 0.07, 0.025)
+    tag(mut out, mut k, [round_cut(0.0, 0.0, 0.2, 0.2, 56)], .Coin, 200.0, 1392.0, z + 0.06, 0.09, 0.03)
+    tag(mut out, mut k, [star_cut(0.0, 0.0, 0.115, 0.052, 5, std.f32.PI * 0.5)], .CoinStar, 200.0, 1392.0, z + 0.14, 0.03, 0.008)
+    tag(mut out, mut k, text_cuts("12", .Ui, 0.33, 0.01), .PillText, 254.0, 1403.0, z + 0.06, 0.05, 0.012)
+    // perks
+    perk(mut out, mut k, 356.0, .PerkPop, "1")
+    perk(mut out, mut k, 460.0, .PerkSweep, "2")
+    perk(mut out, mut k, 564.0, .PerkUp, "3")
+    let iz = z + 0.18
+    tag(mut out, mut k, [star_cut(0.0, 0.0, 0.26, 0.175, 11, 0.2)], .PerkPop, 356.0, 1390.0, iz, 0.09, 0.03)
+    let mouth: Vec<Part> = []
+    face(mut mouth, k, 0.0, 0.03, 0.0, 0.042, .Open, 0.0)
+    seat(mut out, mouth, 356.0, 1390.0, iz + 0.09, 0.0, 1.0)
+    let (stick, band, brush) = broom()
+    tag(mut out, mut k, [stick], .Wood, 458.0, 1390.0, iz, 0.07, 0.018)
+    tag(mut out, mut k, [brush], .Straw2, 458.0, 1390.0, iz, 0.08, 0.02)
+    tag(mut out, mut k, [band], .PerkSweep, 458.0, 1390.0, iz + 0.01, 0.1, 0.02)
+    tag(mut out, mut k, [arrow()], .PerkUp, 564.0, 1390.0, iz, 0.09, 0.03)
+    // help
+    tag(mut out, mut k, [round_cut(0.0, 0.0, 0.225, 0.225, 56)], .Pill, 652.0, 1392.0, z, 0.07, 0.025)
+    tag(mut out, mut k, text_cuts("?", .Ui, 0.29, 0.0), .PillText, 652.0, 1402.0, z + 0.06, 0.05, 0.012)
+}
+
+pub fn scores(mut out: Vec<Part>, mut k: Kitchen) {
+    plaque(mut out, mut k, 506.0, "Score", "2480")
+    plaque(mut out, mut k, 642.0, "Best", "3160")
+}
+
+/// Drop guide beads and the dashed full line.
+pub fn marks(mut out: Vec<Part>, mut k: Kitchen) {
+    for i in 0..13 {
+        let y = 414.0 + 22.0 * i.to_f32()
+        if std.f32.abs(y - 479.0) < 9.0 { continue }
+        let t = place(AIM_X, y, 0.0, 0.0, 0.034 - 0.001 * i.to_f32())
+        out.push(Part { mesh: k.ball, role: .Guide, xf: t })
+    }
+    let dash = k.g.add(capsule(0.032, 0.095))
+    for i in 0..17 { out.push(Part { mesh: dash, role: .Danger, xf: place(104.0 + 32.0 * i.to_f32(), 479.0, 0.0, 0.0, 1.0) }) }
+}
+
+/// Rounded-box solid with its near edge rounded; spans lo..hi.
+pub fn slab3(lo: bloodshot.V3, hi: bloodshot.V3, r: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let mid = lo.add(hi).mul(0.5)
+    m.push_beveled_box(hi.sub(lo), r, 5, bloodshot.Transform3D.at(mid))
+    m
+}
+
+/// A vessel with a rounded-box plan. Rows are inset, height, plan scale (0 closes a cap).
+pub fn vessel(rows: [f32], w: f32, d: f32, r: f32) -> bloodshot.Mesh3D {
+    let n = rows.len / 3
+    let ring = 40u64
+    sheet(ring * 4, n - 1) { a, b =>
+        let i = (b * (n - 1).to_f32() + 0.5).to_u64()
+        let off = rows[i * 3]
+        let s = rows[i * 3 + 2]
+        let rr = std.f32.max(r - off, 0.05)
+        let hx = w - off - rr
+        let hz = d - off - rr
+        // walk the outline clockwise from above so the outside faces out
+        let u = (1.0 - a) * 4.0
+        let q = std.f32.min(std.f32.floor(u), 3.0)
+        let f = (u - q)
+        let qi = q.to_u64()
+        // a tenth of each quarter runs along the straight side, the rest turns the corner
+        let turn = std.f32.PI * 0.5 * (q + std.f32.clamp((f - 0.3) / 0.7, 0.0, 1.0))
+        let go = std.f32.clamp(f / 0.3, 0.0, 1.0)
+        let sx = [1.0f32, -1.0, -1.0, 1.0]
+        let sz = [1.0f32, 1.0, -1.0, -1.0]
+        // before each corner the straight run comes from the previous corner's centre
+        let pq = (qi + 3) % 4
+        let cx = hx * (sx[pq] + (sx[qi] - sx[pq]) * go)
+        let cz = hz * (sz[pq] + (sz[qi] - sz[pq]) * go)
+        v((cx + rr * std.f32.cos(turn)) * s, rows[i * 3 + 1], (cz + rr * std.f32.sin(turn)) * s)
+    }
+}
+
+pub fn jar_mesh() -> bloodshot.Mesh3D {
+    let t = JAR_WALL
+    let rows: Vec<f32> = []
+    let lo = COUNTER_Y + 0.005
+    let hi = 3.16f32
+    let add = [
+        0.35f32, lo, 0.0, 0.35, lo, 0.5, 0.3, lo, 1.0
+        0.16, lo + 0.025, 1.0, 0.05, lo + 0.1, 1.0, 0.0, lo + 0.24, 1.0, 0.0, lo + 1.5, 1.0, 0.0, lo + 4.0, 1.0
+        0.0, hi - 0.34, 1.0, -0.01, hi - 0.24, 1.0, -0.06, hi - 0.17, 1.0, -0.085, hi - 0.09, 1.0, -0.06, hi - 0.02, 1.0, 0.0, hi, 1.0
+        0.07, hi - 0.02, 1.0, 0.105, hi - 0.09, 1.0, t, hi - 0.2, 1.0, t, lo + 4.0, 1.0, t, lo + 1.5, 1.0
+        t, lo + 0.45, 1.0, t + 0.05, lo + 0.31, 1.0, t + 0.16, lo + 0.245, 1.0, t + 0.28, lo + 0.235, 1.0, 0.4, lo + 0.235, 0.5, 0.4, lo + 0.235, 0.0
+    ]
+    for q in add { rows.push(q) }
+    vessel(rows, JAR_W, JAR_D, 0.72)
+}

@@ -1,0 +1,84 @@
+/// Dessert Drop concepts. One mid-game moment in five looks: --set look=1..4, or `press <out.png>` for the riso print.
+namespace bloodshot.concepts
+
+pub struct Prop { pub mesh: bloodshot.MeshId, pub xf: bloodshot.Transform3D, pub mat: bloodshot.Material3D }
+
+/// A finished set: what is in it and which look lights it.
+pub struct Set3 { pub look: u64, pub props: Vec<Prop>, pub panel: bloodshot.MeshId }
+
+pub fn lens() -> bloodshot.Camera3D {
+    bloodshot.Camera3D {
+        eye: v(0.0, EYE_Y, EYE_Z), target: v(0.0, EYE_Y, 0.0)
+        fov_y_deg: 2.0 * std.f32.atan(7.4 / EYE_Z) * 180.0 / std.f32.PI, focus_distance: EYE_Z - 0.4
+    }
+}
+
+impl bloodshot.Painter for Set3 {
+    fn draw(r: Set3, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let _ = sample.t_ns
+        v.stack("stage", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            match r.look {
+                2 => clay_light(mut stage, r)
+                3 => paper_light(mut stage, r)
+                4 => midnight_light(mut stage, r)
+                _ => patisserie_light(mut stage, r)
+            }
+        }
+    }
+}
+
+pub fn dress(mut s: bloodshot.Scene3D, r: Set3) { for p in r.props { s.instance(p.mesh, p.xf, p.mat) } }
+
+priv fn film(look: u64) -> bloodshot.Scene<Set3> fails { bloodshot.Error } {
+    let lump = if look == 2 { 0.034f32 } else { 0.0f32 }
+    let k = Kitchen.open(lump)
+    let props: Vec<Prop> = []
+    match look {
+        2 => clay_set(mut k, mut props)?
+        3 => paper_set(mut k, mut props)?
+        4 => midnight_set(mut k, mut props)?
+        _ => patisserie_set(mut k, mut props)?
+    }
+    let panel = k.panel
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Play")
+    seq.seek(bloodshot.ms(200))
+    let spec = bloodshot.CanvasSpec {
+        width_px: bloodshot.EvenPx(1080u32), height_px: bloodshot.EvenPx(2220u32), scale: .Retina2x, deep: true
+        ..bloodshot.CanvasSpec.hd1080p60()
+    }
+    bloodshot.Scene<Set3> {
+        title: "Dessert Drop concepts", duration_ns: bloodshot.ms(200), rig: Set3 { look, props: move props, panel }
+        geometry: move k.g, spec, tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        let args = std.os.args()
+        if args.len() > 1 && args[0] == "press" {
+            return try {
+                bloodshot.save_rgba_png(args[1], 1080u32, 2220u32, print_page(1080, 2220))?
+                0u8
+            } catch { e => { std.sys.Stdio.eprintln("Press: ${e.detail}"); 1u8 } }
+        }
+        let params = try { bloodshot.FilmParams.parse(std.os.args())? } catch { u => return cli.report(u) }
+        try {
+            params.apply_cli_overrides()?
+            let look = params.float(bloodshot.FloatParam {
+                name: "look", domain: .Look, initial: 1.0, min: 1.0, max: 4.0, help: "1 patisserie, 2 clay, 3 paper, 4 midnight"
+            })?
+            let asset = params.float(bloodshot.FloatParam {
+                name: "asset", domain: .Look, initial: 0.0, min: 0.0, max: 27.0, help: "0 for a look, else one game picture (see art.blood)"
+            })?
+            let turns = params.float(bloodshot.FloatParam { name: "turns", domain: .Look, initial: 8.0, min: 1.0, max: 24.0, help: "light angles per dessert" })?
+            match params.finish()? {
+                .Some(opts) if asset > 0.5 => bloodshot.run_scene_cli(art_film((asset + 0.5).to_u64(), (turns + 0.5).to_u64())?, opts)
+                .Some(opts) => bloodshot.run_scene_cli(film((look + 0.5).to_u64())?, opts)
+                .None => 0u8
+            }
+        } catch {
+            e => { std.sys.Stdio.eprintln("Concepts: ${e.detail}"); 1u8 }
+        }
+    }
+}

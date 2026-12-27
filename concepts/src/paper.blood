@@ -1,0 +1,204 @@
+/// Look 3. Coloured card, cut with a knife and stacked on foam pads under one warm lamp.
+namespace bloodshot.concepts
+
+priv const SHEET: f32 = 0.022
+priv const STEP: f32 = 0.05
+
+priv fn card(r: u8, g: u8, b: u8, tooth: bloodshot.Map3D) -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: bloodshot.V3.srgb(r, g, b), roughness: 0.92, normal_map: tooth, triplanar_scale: 0.9, normal_strength: 1.0 }
+}
+
+priv fn stock(role: Role, t: bloodshot.Map3D) -> bloodshot.Material3D {
+    match role {
+        .Dough | .Weave => card(244u8, 188u8, 112u8, t)
+        .Crust => card(216u8, 138u8, 66u8, t)
+        .Choc => card(112u8, 62u8, 46u8, t)
+        .ChocChip => card(86u8, 46u8, 38u8, t)
+        .Pink | .Frost => card(250u8, 130u8, 162u8, t)
+        .Cream => card(255u8, 240u8, 210u8, t)
+        .White => card(255u8, 250u8, 242u8, t)
+        .Lilac => card(178u8, 146u8, 232u8, t)
+        .LilacFoot => card(142u8, 106u8, 210u8, t)
+        .Wrap => card(46u8, 134u8, 196u8, t)
+        .CandyA => card(240u8, 62u8, 122u8, t)
+        .CandyB => card(255u8, 208u8, 70u8, t)
+        .CandyC => card(110u8, 196u8, 232u8, t)
+        .CandyD => card(134u8, 206u8, 116u8, t)
+        .CandyE => card(150u8, 110u8, 226u8, t)
+        .Cherry => card(218u8, 36u8, 54u8, t)
+        .Jam => card(206u8, 32u8, 64u8, t)
+        .Straw => card(232u8, 50u8, 56u8, t)
+        .Seed => card(255u8, 222u8, 120u8, t)
+        .Stem => card(86u8, 126u8, 60u8, t)
+        .Leaf => card(76u8, 154u8, 92u8, t)
+        .Gold => card(240u8, 178u8, 58u8, t)
+        .Sponge => card(150u8, 90u8, 62u8, t)
+        .Band => card(255u8, 178u8, 198u8, t)
+        .Rose => card(226u8, 70u8, 120u8, t)
+        .Ink => card(52u8, 32u8, 44u8, t)
+        .Glint => card(255u8, 255u8, 255u8, t)
+        .Blush => card(255u8, 112u8, 126u8, t)
+        .LogoTop => card(255u8, 246u8, 232u8, t)
+        .LogoBig => card(255u8, 200u8, 72u8, t)
+        .LogoBack => card(206u8, 48u8, 84u8, t)
+        .Card => card(255u8, 248u8, 232u8, t)
+        .CardRim => card(240u8, 128u8, 104u8, t)
+        .Text => card(74u8, 38u8, 56u8, t)
+        .TextSoft => card(176u8, 78u8, 78u8, t)
+        .Label => card(255u8, 246u8, 230u8, t)
+        .Pill => card(48u8, 44u8, 84u8, t)
+        .PillText => card(255u8, 246u8, 230u8, t)
+        .Coin => card(255u8, 196u8, 60u8, t)
+        .CoinStar => card(255u8, 244u8, 206u8, t)
+        .Badge => card(255u8, 204u8, 76u8, t)
+        .BadgeText => card(74u8, 38u8, 56u8, t)
+        .PerkPop => card(238u8, 70u8, 122u8, t)
+        .PerkSweep => card(56u8, 142u8, 214u8, t)
+        .PerkUp => card(78u8, 170u8, 98u8, t)
+        .PerkFace => card(255u8, 248u8, 232u8, t)
+        .Straw2 => card(246u8, 190u8, 84u8, t)
+        .Wood => card(162u8, 98u8, 62u8, t)
+        .Plate => card(255u8, 248u8, 232u8, t)
+        .PlateTrim => card(255u8, 188u8, 150u8, t)
+        .Danger => card(232u8, 58u8, 96u8, t)
+        _ => card(255u8, 252u8, 244u8, t)
+    }
+}
+
+/// Paper fibre: fine grain with a few longer strands.
+priv fn tooth_map(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D fails { bloodshot.Error } {
+    let a = bloodshot.fbm_tile(1024u32, 1024u32, 48u32, 4u32, 3u32)
+    let b = bloodshot.fbm_tile(1024u32, 1024u32, 9u32, 3u32, 8u32)
+    a.add(b.scale(0.9)).to_slope(3.2, .Repeat).upload_normal16(mut g)?
+}
+
+/// Paste a flat sticker down as card layers rising from depth `z`.
+priv fn paste(mut k: Kitchen, mut props: Vec<Prop>, s: Sticker, z: f32, t: bloodshot.Map3D) {
+    let squeeze = if s.scale < 0.45 { 0.3f32 } else if s.scale < 0.7 { 0.5f32 } else { 1.0f32 }
+    for f in s.flats {
+        // ink and lettering are glued flat, everything else floats on pads
+        let glued = match f.role { .Ink | .Glint | .Blush | .Text | .TextSoft | .BadgeText | .PillText | .CoinStar | .Seed => true, _ => false }
+        let thick = if glued { 0.007f32 } else { SHEET }
+        let id = k.g.add(slab_of([Cut { outer: [p for p in f.cut.outer], holes: [[p for p in h] for h in f.cut.holes] }], thick / s.scale * squeeze, 0.0))
+        let level = f.layer.to_f32() * STEP
+        let rise = if glued && f.layer > 0 {
+            let on = if f.role == .Glint && f.layer > 1 { 2.0f32 } else { 1.0f32 }
+            level - on * STEP + SHEET + 0.002 + 0.008 * (on - 1.0)
+        } else { level }
+        props.push(Prop { mesh: id, xf: place(s.x, s.y, z + rise * squeeze, s.turn, s.scale), mat: stock(f.role, t) })
+    }
+}
+
+priv fn sheet_at(mut k: Kitchen, mut props: Vec<Prop>, cut: Cut, z: f32, thick: f32, mat: bloodshot.Material3D) {
+    let id = k.g.add(slab_of([Cut { outer: [p for p in cut.outer], holes: [[p for p in h] for h in cut.holes] }], thick, 0.0))
+    props.push(Prop { mesh: id, xf: moved(0.0, 0.0, z), mat: mat.clone() })
+}
+
+/// A hill-like card strip whose top edge follows a wave.
+priv fn ridge(base: f32, amp: f32, freq: f32, phase: f32, floor_y: f32) -> Cut {
+    let pts: Vec<bloodshot.Point2> = [bloodshot.pt2(-5.0, floor_y), bloodshot.pt2(5.0, floor_y)]
+    for i in 0..81 {
+        let x = 5.0 - 0.125 * i.to_f32()
+        pts.push(bloodshot.pt2(x, base + amp * std.f32.sin(freq * x + phase) + 0.35 * amp * std.f32.sin(2.3 * freq * x + 2.0 * phase)))
+    }
+    solid(move pts)
+}
+
+/// Jar outline: straight walls, round shoulders into the neck, heavy rounded base.
+priv fn jar_cut(half: f32, drop: f32) -> Cut {
+    let lo = COUNTER_Y - 0.0 - drop
+    let r = 0.55f32
+    let pts: Vec<bloodshot.Point2> = []
+    for i in 0..13 {
+        let a = std.f32.PI * (1.0 + 0.5 * i.to_f32() / 12.0)
+        pts.push(bloodshot.pt2(r - half + r * std.f32.cos(a), lo + r + r * std.f32.sin(a)))
+    }
+    for i in 0..13 {
+        let a = std.f32.PI * (1.5 + 0.5 * i.to_f32() / 12.0)
+        pts.push(bloodshot.pt2(half - r + r * std.f32.cos(a), lo + r + r * std.f32.sin(a)))
+    }
+    pts.push(bloodshot.pt2(half, 3.2))
+    pts.push(bloodshot.pt2(0.0 - half, 3.2))
+    solid(move pts)
+}
+
+pub fn paper_set(mut k: Kitchen, mut props: Vec<Prop>) fails { bloodshot.Error } {
+    let t = tooth_map(mut k.g)?
+    let wall = WALL_Z
+    // sky, sun and paper hills behind the jar
+    sheet_at(mut k, mut props, box_cut(0.0, 0.0, 12.0, 20.0, 0.1, 0.0), wall - 0.3, 0.05, card(255u8, 214u8, 178u8, t))
+    let sun = at_px(505.0, 420.0, wall)
+    sheet_at(mut k, mut props, round_cut(sun.x, sun.y, 2.55, 2.55, 96), wall - 0.18, 0.04, card(255u8, 226u8, 186u8, t))
+    sheet_at(mut k, mut props, round_cut(sun.x, sun.y, 1.85, 1.85, 96), wall - 0.04, 0.04, card(255u8, 238u8, 202u8, t))
+    sheet_at(mut k, mut props, ridge(0.9, 0.5, 0.75, 0.6, -9.0), wall + 0.12, 0.04, card(248u8, 176u8, 156u8, t))
+    sheet_at(mut k, mut props, ridge(-1.1, 0.55, 0.62, 2.6, -9.0), wall + 0.3, 0.04, card(232u8, 142u8, 146u8, t))
+    sheet_at(mut k, mut props, ridge(-3.2, 0.42, 0.8, 4.4, -9.0), wall + 0.48, 0.04, card(196u8, 112u8, 142u8, t))
+    // clouds, away from the logo and scores
+    let cl = [88.0f32, 312.0, 0.75, 610.0, 318.0, 0.85]
+    for i in 0..2 {
+        let p = at_px(cl[i * 3], cl[i * 3 + 1], wall)
+        let s = cl[i * 3 + 2]
+        let puffs = [round_cut(p.x, p.y, 0.62 * s, 0.4 * s, 48), round_cut(p.x - 0.55 * s, p.y - 0.12 * s, 0.42 * s, 0.28 * s, 40), round_cut(p.x + 0.58 * s, p.y - 0.1 * s, 0.46 * s, 0.3 * s, 40)]
+        for c in halo(puffs, 0.02, 0.03) { sheet_at(mut k, mut props, c, wall + 0.14 + 0.02 * i.to_f32(), 0.03, card(255u8, 250u8, 240u8, t)) }
+    }
+    // shelf: a folded strip with a scalloped valance under it
+    let top = at_px(0.0, 226.0, SHELF_Z).y
+    let plank = k.g.add(slab3(v(-3.86, top - 0.13, wall - 0.2), v(3.86, top, -1.2), 0.01))
+    props.push(Prop { mesh: plank, xf: moved(0.0, 0.0, 0.0), mat: card(96u8, 74u8, 132u8, t) })
+    let val: Vec<bloodshot.Point2> = [bloodshot.pt2(3.86, top - 0.02), bloodshot.pt2(-3.86, top - 0.02)]
+    for i in 0..193 {
+        let f = i.to_f32() / 192.0
+        val.push(bloodshot.pt2(-3.86 + 7.72 * f, top - 0.19 - 0.13 * std.f32.abs(std.f32.sin(std.f32.PI * 16.0 * f))))
+    }
+    sheet_at(mut k, mut props, solid(move val), -1.2, 0.03, card(116u8, 92u8, 158u8, t))
+    // table and counter front
+    let table = k.g.add(slab3(v(-6.0, COUNTER_Y - 0.06, wall - 0.2), v(6.0, COUNTER_Y, FRONT_Z), 0.01))
+    props.push(Prop { mesh: table, xf: moved(0.0, 0.0, 0.0), mat: card(120u8, 190u8, 178u8, t) })
+    sheet_at(mut k, mut props, box_cut(0.0, COUNTER_Y - 2.0, 12.0, 3.95, 0.01, 0.0), FRONT_Z - 0.1, 0.05, card(46u8, 104u8, 112u8, t))
+    let lace: Vec<bloodshot.Point2> = [bloodshot.pt2(4.2, COUNTER_Y + 0.0), bloodshot.pt2(-4.2, COUNTER_Y + 0.0)]
+    for i in 0..241 {
+        let f = i.to_f32() / 240.0
+        lace.push(bloodshot.pt2(-4.2 + 8.4 * f, COUNTER_Y - 0.05 - 0.085 * std.f32.abs(std.f32.sin(std.f32.PI * 24.0 * f))))
+    }
+    sheet_at(mut k, mut props, solid(move lace), FRONT_Z + 0.0, 0.025, card(214u8, 240u8, 226u8, t))
+    // the jar: tinted back, glass-blue walls, and a paler rim with a threaded neck
+    let glassy = card(150u8, 206u8, 216u8, t)
+    sheet_at(mut k, mut props, jar_cut(2.97, 0.0), -0.42, 0.04, card(214u8, 244u8, 240u8, t))
+    let walls = jar_cut(3.0, 0.02)
+    walls.holes.push([p for p in jar_cut(2.82, -0.17).outer])
+    sheet_at(mut k, mut props, walls, -0.3, 0.86, glassy)
+    let rim = jar_cut(2.98, 0.0)
+    rim.holes.push([p for p in jar_cut(2.86, -0.13).outer])
+    sheet_at(mut k, mut props, rim, 0.6, 0.03, card(236u8, 252u8, 252u8, t))
+    let bands = [3.18f32, 3.16, 0.17, 2.98, 3.04, 0.13, 2.8, 3.0, 0.1]
+    for i in 0..3 {
+        let paint = if i == 1 { card(150u8, 206u8, 216u8, t) } else { card(240u8, 253u8, 252u8, t) }
+        sheet_at(mut k, mut props, box_cut(0.0, bands[i * 3], 2.0 * bands[i * 3 + 1], bands[i * 3 + 2], bands[i * 3 + 2] * 0.49, 0.0), 0.7 - 0.03 * i.to_f32(), 0.03, paint)
+    }
+    // full line and guide
+    for i in 0..17 { 
+        let id = k.g.add(slab_of([box_cut(0.0, 0.0, 0.2, 0.06, 0.01, 0.0)], 0.02, 0.0))
+        props.push(Prop { mesh: id, xf: place(104.0 + 32.0 * i.to_f32(), 479.0, -0.3, 0.0, 1.0), mat: stock(.Danger, t) })
+    }
+    for i in 0..13 {
+        let y = 408.0 + 22.0 * i.to_f32()
+        if std.f32.abs(y - 479.0) < 11.0 || std.f32.abs(y - 423.0) < 16.0 { continue }
+        let id = k.g.add(slab_of([round_cut(0.0, 0.0, 0.04, 0.04, 20)], 0.02, 0.0))
+        props.push(Prop { mesh: id, xf: place(AIM_X, y, -0.3, 0.0, 1.0), mat: card(240u8, 148u8, 128u8, t) })
+    }
+    for s in food_stickers() { paste(mut k, mut props, s, if s.depth < 1.5 { SHELF_Z + 0.2 } else { -0.05 }, t) }
+    for s in control_stickers() {
+        let z = if s.depth < 0.5 { wall + 0.3 } else if s.depth < 4.0 { FRONT_Z + 0.02 } else { FRONT_Z + 0.16 }
+        paste(mut k, mut props, s, z, t)
+    }
+}
+
+pub fn paper_light(mut stage: bloodshot.Stage, r: Set3) {
+    stage.scene3d.begin(lens(), bloodshot.Trace3D {
+        spp: 256u32, bounces: 6u32, sample_key: .Some(7u64), denoise_passes: 2u32, coverage_filter: 0.6
+        environment: v(0.56, 0.56, 0.6), exposure: 1.16, shift_y: 0.0 - EYE_Y / 14.8, firefly_limit: 6.0
+    })
+    dress(mut stage.scene3d, r)
+    stage.scene3d.directional(r.panel, v(0.5, -0.62, -0.72), 2.6, v(5.2, 4.7, 4.0))
+    stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { star_intensity: 0.0, vignette: 0.08, log_contrast: 1.36 })
+}
