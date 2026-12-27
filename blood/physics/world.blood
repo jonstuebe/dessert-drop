@@ -471,6 +471,16 @@ pub fn tier_width(tier: u64) -> f32 { TIERS[tier].width }
 
 pub fn tier_height(tier: u64) -> f32 { TIERS[tier].height }
 
+/// How far down from its body's centre an upright dessert's shape reaches.
+pub fn tier_bottom(tier: u64) -> f32 {
+    let t = TIERS[tier]
+    let low = t.circle
+    if t.hulls > 0 {
+        for i in HULL_STARTS[t.first_hull]..HULL_STARTS[t.first_hull + t.hulls] { low = low.max(POINTS[2 * i + 1]) }
+    }
+    low
+}
+
 /// The definition `Dessert.setup` built for a tier: mass, friction, bounce and damping.
 pub fn dessert(tier: u64, x: f32, y: f32) -> BodyDef {
     let t = TIERS[tier]

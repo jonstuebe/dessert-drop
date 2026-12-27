@@ -28,7 +28,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // ---------- a web server and a browser ----------
 
-const TYPES = { html: 'text/html', js: 'text/javascript', json: 'application/json', wasm: 'application/wasm', svg: 'image/svg+xml', png: 'image/png' };
+const TYPES = { html: 'text/html', js: 'text/javascript', json: 'application/json', wasm: 'application/wasm', svg: 'image/svg+xml', webp: 'image/webp', png: 'image/png' };
 
 async function serve(dir) {
 	const site = { dir, up: true };
@@ -160,14 +160,14 @@ async function openPage(browser, url) {
 const LOOK = `(() => {
 	const { game } = window.dessertDrop;
 	const [ops, bytes] = game.read(0);
-	const size = [0, 1, 11, 5, 6, 7, 6, 14, 16, 12, 6, 0, 1];
+	const size = [0, 1, 11, 5, 6, 7, 6, 15, 16, 12, 6, 0, 1, 5, 5];
 	const texts = [], desserts = [];
 	let inJar = false;
 	for (let i = 0; i < ops.length; i += 1 + size[ops[i]]) {
 		if (ops[i] === 8) texts.push(new TextDecoder().decode(bytes.slice(ops[i + 15], ops[i + 15] + ops[i + 16])));
 		if (ops[i] === 2 && ops[i + 1] === 13) inJar = true;
 		else if (ops[i] === 2 && ops[i + 1] === 14) inJar = false;
-		else if (ops[i] === 2 && inJar) desserts.push({ tier: ops[i + 1], x: ops[i + 2], y: ops[i + 3] });
+		else if (ops[i] === 2 && inJar && ops[i + 1] < 9) desserts.push({ tier: ops[i + 1], x: ops[i + 2], y: ops[i + 3] });
 	}
 	return { texts, desserts, score: Number(texts[texts.indexOf('Score') + 1]), best: Number(texts[texts.indexOf('Best') + 1]),
 		coins: Number(texts[texts.indexOf('Up next') + 1]) };
@@ -246,7 +246,7 @@ const checks = {
 		await page.shot('mid');
 
 		// the sheet: open, a small drag springs back, a long one closes, and the jar waits meanwhile
-		await page.tap(...at(230, 1375));
+		await page.tap(...at(230, 1393));
 		await sleep(500);
 		await page.shot('sheet');
 		assert((await look(page)).texts.includes('Got it'));
@@ -256,7 +256,7 @@ const checks = {
 		await page.drag(195, 420, 640, 400);
 		await sleep(400);
 		assert(!(await look(page)).texts.includes('Got it'), 'a long drag must close the sheet');
-		await page.tap(...at(646, 1372));
+		await page.tap(...at(652, 1393));
 		await sleep(500);
 		await page.tap(...GOT_IT);
 		await sleep(400);
@@ -264,7 +264,7 @@ const checks = {
 
 		// Pop
 		let before = await look(page);
-		await page.tap(...at(352, 1374));
+		await page.tap(...at(356, 1393));
 		assert((await look(page)).texts.includes('Tap a dessert to pop it'));
 		await page.shot('target');
 		await page.tap(...at(before.desserts[0].x, before.desserts[0].y));
@@ -279,7 +279,7 @@ const checks = {
 		before = await look(page);
 		const small = before.desserts.reduce((a, b) => (b.tier < a.tier ? b : a));
 		const redraw = () => page.eval('dessertDrop.game.x.game_frame(dessertDrop.game.h, 0)');
-		await page.tap(...at(560, 1374));
+		await page.tap(...at(564, 1393));
 		await redraw();
 		assert((await look(page)).texts.includes('Tap a dessert to upgrade it'));
 		await page.tap(...at(small.x, small.y));
@@ -293,7 +293,7 @@ const checks = {
 		// Sweep
 		before = await look(page);
 		const lowest = Math.min(...before.desserts.map((d) => d.tier));
-		await page.tap(...at(456, 1374));
+		await page.tap(...at(460, 1393));
 		await skip(page, 1);
 		now = await look(page);
 		assert.equal(now.coins, before.coins - 2);
@@ -522,7 +522,7 @@ const checks = {
 			await drop(page, 360);
 			await skip(page, 2);
 			const { desserts } = await look(page);
-			await page.tap(...at(352, 1374));
+			await page.tap(...at(356, 1393));
 			await page.tap(...at(desserts[0].x, desserts[0].y));
 		};
 		await spend(b);

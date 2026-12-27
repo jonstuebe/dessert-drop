@@ -25,8 +25,8 @@ pub struct Hud {
 pub const LONG_AGO: f64 = -1000.0
 
 /// Where flying coins land.
-pub const COIN_TARGET_X: f32 = 200.0
-pub const COIN_TARGET_Y: f32 = 1376.0
+pub const COIN_TARGET_X: f32 = 199.0
+pub const COIN_TARGET_Y: f32 = 1393.0
 
 @derive(Copy)
 pub struct Refusal { perk: Perk, at: f64 }
@@ -94,11 +94,20 @@ pub fn Game.tick_hud(mut g: Game) {
 
 pub const PILL_PAD: f32 = 88.0
 
-pub fn coins_rect() -> Rect { Rect { x: 170.0, y: 1347.0, w: 120.0, h: 56.0 } }
+/// The height everything on the counter front is centred on, and where the next dessert waits.
+pub const FOOT_Y: f32 = 1393.0
+pub const NEXT_X: f32 = 84.0
+pub const PLATE_W: f32 = 102.0
+/// A perk button's radius, and where its price goes from its centre.
+pub const PERK_R: f32 = 43.0
+pub const BADGE_X: f32 = 32.0
+pub const BADGE_Y: f32 = 28.0
 
-pub fn help_rect() -> Rect { Rect { x: 624.0, y: 1350.0, w: 44.0, h: 45.0 } }
+pub fn coins_rect() -> Rect { Rect { x: 170.0, y: FOOT_Y - 28.0, w: 118.0, h: 56.0 } }
 
-pub fn perk_rect(p: Perk) -> Rect { Rect { x: 306.0 + 104.0 * p.index().to_f32(), y: 1328.0, w: 92.0, h: 92.0 } }
+pub fn help_rect() -> Rect { Rect { x: 629.0, y: FOOT_Y - 23.0, w: 46.0, h: 46.0 } }
+
+pub fn perk_rect(p: Perk) -> Rect { Rect { x: 310.0 + 104.0 * p.index().to_f32(), y: FOOT_Y - 46.0, w: 92.0, h: 92.0 } }
 
 pub fn target_text(p: Perk) -> str { if p == .Pop { "Tap a dessert to pop it" } else { "Tap a dessert to upgrade it" } }
 

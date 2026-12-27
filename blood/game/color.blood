@@ -38,11 +38,19 @@ pub fn Color.packed(c: Color) -> f32 {
     (r << 16 | g << 8 | b).to_f32()
 }
 
-pub fn ink() -> Color { hex(0x4A2618) }
-pub fn muted() -> Color { hex(0x7A5648) }
-pub fn accent() -> Color { hex(0xE8427F) }
-pub fn accent_dark() -> Color { hex(0xA81F58) }
-pub fn surface() -> Color { hex(0xFFF9F2) }
-pub fn line_color() -> Color { hex(0xF1DCCB) }
-pub fn edge() -> Color { hex(0xE6CBB4) }
-pub fn gold_ink() -> Color { hex(0xA86B00) }
+// The patisserie: chocolate lettering on cream, raspberry, brass and bottle green. Text colours keep
+// at least 4.5 to 1 against the surfaces they are used on (`hud_tests` checks that).
+pub fn ink() -> Color { hex(0x54251A) }
+pub fn muted() -> Color { hex(0x80503A) }
+pub fn accent() -> Color { hex(0xCB1F57) }
+pub fn accent_dark() -> Color { hex(0x8C1040) }
+pub fn surface() -> Color { hex(0xFFF8EC) }
+/// Insets, chips and quiet buttons on a plate.
+pub fn line_color() -> Color { hex(0xF3E4CC) }
+pub fn edge() -> Color { hex(0xDFC79F) }
+pub fn brass() -> Color { hex(0xB98630) }
+pub fn gold_ink() -> Color { hex(0x875500) }
+pub fn green() -> Color { hex(0x255B47) }
+/// The dark lacquer of the coin pill.
+pub fn lacquer() -> Color { hex(0x122A23) }
+pub fn cream() -> Color { hex(0xFFF3DC) }

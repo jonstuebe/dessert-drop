@@ -1,66 +1,83 @@
 namespace game
 
-/// One picture. `file` is an SVG in assets/art; `w` and `h` are its viewBox size.
-pub struct Art { pub file: str, pub w: f32, pub h: f32 }
+/// One picture: a file in assets/art, without its extension, and the size of the box it is drawn in, in its own units.
+/// `most` is the widest the game shows it, in game pixels: web/host.js keeps it at that size.
+pub struct Art { pub file: str, pub w: f32, pub h: f32, pub most: f32 }
 
-/// Every picture the game draws. This is the only place that names art files: to swap in another
-/// style, change the rows (keeping their order) and the viewBox sizes.
+/// Every picture the game draws. This is the only place that names art files. Which of them are
+/// sheets of lit frames, and how those are laid out, is in assets/art/manifest.json; the ones it
+/// does not list are SVGs.
 pub fn art(id: u32) -> Art {
     match id {
-        0 => Art { file: "d0_sprinkle", w: 98.0, h: 53.0 },
-        1 => Art { file: "d1_chip", w: 80.0, h: 80.0 },
-        2 => Art { file: "d2_cookie", w: 80.0, h: 80.0 },
-        3 => Art { file: "d3_macaron", w: 83.0, h: 65.0 },
-        4 => Art { file: "d4_cupcake", w: 69.5, h: 78.5 },
-        5 => Art { file: "d5_donut", w: 80.0, h: 80.0 },
-        6 => Art { file: "d6_pie", w: 80.0, h: 80.0 },
-        7 => Art { file: "d7_cake", w: 83.0, h: 65.0 },
-        8 => Art { file: "d8_wedding", w: 68.0, h: 80.0 },
-        9 => Art { file: "bg_wall", w: 720.0, h: 1480.0 },
-        10 => Art { file: "counter", w: 720.0, h: 310.0 },
-        11 => Art { file: "prop_plant", w: 140.0, h: 230.0 },
-        12 => Art { file: "prop_crock", w: 140.0, h: 250.0 },
-        13 => Art { file: "jar_back", w: 640.0, h: 940.0 },
-        14 => Art { file: "jar_front", w: 640.0, h: 940.0 },
-        15 => Art { file: "shelf", w: 700.0, h: 64.0 },
-        16 => Art { file: "plate", w: 80.0, h: 80.0 },
-        17 => Art { file: "coin", w: 72.0, h: 72.0 },
-        18 => Art { file: "perk_pop", w: 72.0, h: 72.0 },
-        19 => Art { file: "perk_sweep", w: 72.0, h: 72.0 },
-        20 => Art { file: "perk_upgrade", w: 72.0, h: 72.0 },
-        21 => Art { file: "icing", w: 540.0, h: 150.0 },
-        22 => Art { file: "rays", w: 200.0, h: 200.0 },
-        23 => Art { file: "fx_puff", w: 64.0, h: 64.0 },
-        24 => Art { file: "fx_sprinkle", w: 12.0, h: 30.0 },
-        25 => Art { file: "fx_star", w: 40.0, h: 40.0 },
-        26 => Art { file: "fx_crumb", w: 24.0, h: 24.0 },
-        27 => Art { file: "fx_shard", w: 24.0, h: 24.0 },
-        28 => Art { file: "fx_drop", w: 24.0, h: 24.0 },
-        29 => Art { file: "fx_petal", w: 24.0, h: 30.0 },
-        _ => Art { file: "ui_share", w: 40.0, h: 48.0 },
+        0 => dessert("d0_sprinkle", 98.0, 53.0, 0),
+        1 => dessert("d1_chip", 80.0, 80.0, 1),
+        2 => dessert("d2_cookie", 67.511, 67.511, 2),
+        3 => dessert("d3_macaron", 83.0, 65.0, 3),
+        4 => dessert("d4_cupcake", 69.5, 78.5, 4),
+        5 => dessert("d5_donut", 80.0, 80.0, 5),
+        6 => dessert("d6_pie", 80.0, 80.0, 6),
+        7 => dessert("d7_cake", 83.0, 65.0, 7),
+        8 => dessert("d8_wedding", 68.0, 80.0, 8),
+        9 => plain_art("bg_wall", 720.0, 1480.0),
+        10 => plain_art("counter", 720.0, 310.0),
+        11 => plain_art("logo", 300.0, 190.0),
+        12 => plain_art("shelf", 720.0, 120.0),
+        13 => plain_art("jar_back", 640.0, 940.0),
+        14 => plain_art("jar_front", 640.0, 940.0),
+        15 => Art { file: "plate", w: 80.0, h: 80.0, most: 210.0 },
+        16 => plain_art("coin", 72.0, 72.0),
+        17 => plain_art("perk_pop", 100.0, 100.0),
+        18 => plain_art("perk_sweep", 100.0, 100.0),
+        19 => plain_art("perk_upgrade", 100.0, 100.0),
+        20 => plain_art("icing", 540.0, 150.0),
+        21 => Art { file: "rays", w: 200.0, h: 200.0, most: 330.0 },
+        22 => plain_art("fx_puff", 64.0, 64.0),
+        23 => plain_art("fx_sprinkle", 12.0, 30.0),
+        24 => plain_art("fx_star", 40.0, 40.0),
+        25 => plain_art("fx_crumb", 24.0, 24.0),
+        26 => plain_art("fx_shard", 24.0, 24.0),
+        27 => plain_art("fx_drop", 24.0, 24.0),
+        28 => plain_art("fx_petal", 24.0, 30.0),
+        _ => plain_art("ui_share", 40.0, 48.0),
     }
 }
 
-pub const ART_COUNT: u32 = 31
+priv fn plain_art(file: str, w: f32, h: f32) -> Art { Art { file: file.clone(), w, h, most: w } }
+
+/// Drawn at jar size, and up to 150 px a side on the game-over card.
+priv fn dessert(name: str, w: f32, h: f32, tier: u64) -> Art {
+    let jar = w * physics.tier_radius(tier) / ART_R
+    Art { file: name.clone(), w, h, most: std.f32.max(jar, std.f32.min(150.0, 150.0 * w / h)) }
+}
+
+pub const ART_COUNT: u32 = 30
 
 pub const BG_WALL: u32 = 9
 pub const COUNTER: u32 = 10
-pub const PROP_PLANT: u32 = 11
-pub const PROP_CROCK: u32 = 12
+pub const LOGO: u32 = 11
+pub const SHELF: u32 = 12
 pub const JAR_BACK: u32 = 13
 pub const JAR_FRONT: u32 = 14
-pub const SHELF: u32 = 15
-pub const PLATE: u32 = 16
-pub const COIN: u32 = 17
-/// The perk icons follow each other in `Perk` order.
-pub const PERK_ICONS: u32 = 18
-pub const ICING: u32 = 21
-pub const RAYS: u32 = 22
-pub const FX_PUFF: u32 = 23
-pub const FX_SPRINKLE: u32 = 24
-pub const FX_STAR: u32 = 25
-pub const FX_CRUMB: u32 = 26
-pub const FX_SHARD: u32 = 27
-pub const FX_DROP: u32 = 28
-pub const FX_PETAL: u32 = 29
-pub const UI_SHARE: u32 = 30
+pub const PLATE: u32 = 15
+pub const COIN: u32 = 16
+/// The perk buttons follow each other in `Perk` order.
+pub const PERK_ICONS: u32 = 17
+pub const ICING: u32 = 20
+pub const RAYS: u32 = 21
+pub const FX_PUFF: u32 = 22
+pub const FX_SPRINKLE: u32 = 23
+pub const FX_STAR: u32 = 24
+pub const FX_CRUMB: u32 = 25
+pub const FX_SHARD: u32 = 26
+pub const FX_DROP: u32 = 27
+pub const FX_PETAL: u32 = 28
+pub const UI_SHARE: u32 = 29
+
+// Where the scenery's top left corners go on the stage.
+pub const WALL_TOP: f32 = 0.0
+pub const SHELF_TOP: f32 = 206.0
+pub const COUNTER_TOP: f32 = 1194.0
+pub const JAR_X: f32 = 40.0
+pub const JAR_Y: f32 = 375.0
+pub const LOGO_X: f32 = 10.0
+pub const LOGO_Y: f32 = 8.0

@@ -16,6 +16,8 @@ pub const OP_GRADIENT_TEXT: f32 = 9.0
 pub const OP_PUSH: f32 = 10.0
 pub const OP_POP: f32 = 11.0
 pub const OP_VIGNETTE: f32 = 12.0
+pub const OP_STRIP: f32 = 13.0
+pub const OP_PLATE: f32 = 14.0
 
 pub fn Canvas.new() -> Canvas { Canvas { ops: [], text: std.bytes.Bytes.new() } }
 
@@ -54,8 +56,12 @@ pub struct Sprite {
     pub sx: f32 = 1.0
     pub sy: f32 = 1.0
     pub tint: Color
-    pub additive: bool = false
+    pub mix: Mix = .Over
 }
+
+/// How a picture goes onto what is below it. `Grey` takes its colours out first.
+@derive(Copy, Eq)
+pub enum Mix { Over, Add, Grey }
 
 pub fn Canvas.sprite(mut c: Canvas, s: Sprite) {
     if s.tint.a <= 0.002 || s.sx == 0.0 || s.sy == 0.0 { return }
@@ -66,13 +72,27 @@ pub fn Canvas.sprite(mut c: Canvas, s: Sprite) {
     c.ops.push(s.sx)
     c.ops.push(s.sy)
     put_color(mut c, s.tint)
-    c.ops.push(if s.additive { 1.0 } else { 0.0 })
+    c.ops.push(match s.mix { .Over => 0.0, .Add => 1.0, .Grey => 2.0 })
 }
 
 /// A picture with its top left corner at (x, y), at its own size times `k`.
 pub fn Canvas.image(mut c: Canvas, id: u32, x: f32, y: f32, k: f32) {
     let a = art(id)
     c.sprite(Sprite { art: id, x: x + a.w * k / 2.0, y: y + a.h * k / 2.0, w: a.w * k, h: a.h * k, tint: white(1.0) })
+}
+
+/// A picture `w` by `h` repeated sideways across the whole window; one copy has its corner at (x, y).
+pub fn Canvas.strip(mut c: Canvas, id: u32, x: f32, y: f32, w: f32, h: f32) {
+    c.ops.push(OP_STRIP)
+    c.ops.push(id.to_f32())
+    put4(mut c, x, y, w, h)
+}
+
+/// A picture stretched to fill `r` whose rim keeps its shape: the manifest's "slice" says how wide.
+pub fn Canvas.plate(mut c: Canvas, id: u32, r: Rect) {
+    c.ops.push(OP_PLATE)
+    c.ops.push(id.to_f32())
+    put4(mut c, r.x, r.y, r.w, r.h)
 }
 
 /// A picture scaled to fit a `w` by `h` box centred on (x, y).
@@ -119,7 +139,7 @@ pub fn Canvas.fill(mut c: Canvas, r: Rect, col: Color) {
     put_color(mut c, col)
 }
 
-/// A rounded panel like Godot's StyleBoxFlat: edge lines inside the rectangle, soft shadow outside.
+/// A rounded panel: edge lines inside the rectangle, soft shadow outside, down and to the right.
 @derive(Copy)
 pub struct Card {
     pub bg: Color
@@ -132,10 +152,18 @@ pub struct Card {
     pub bottom: f32 = 0.0
     /// Alpha of the shadow; 0 for none.
     pub shadow: f32 = 0.0
+    /// The edge is polished brass and `border` is not used.
+    pub brass: bool = false
 }
 
-pub fn card(bg: Color, radius: f32, lip: f32) -> Card {
-    Card { bg, border: edge(), radius, radius_bottom: radius, side: 2.0, top: 2.0, bottom: 2.0 + lip, shadow: 0.2 }
+/// A cream plate in a brass rim.
+pub fn plaque(radius: f32, rim: f32) -> Card {
+    Card { bg: surface(), border: brass(), radius, radius_bottom: radius, side: rim, top: rim, bottom: rim, shadow: 0.35, brass: true }
+}
+
+/// A flat inset on a plate.
+pub fn inset(bg: Color, radius: f32) -> Card {
+    Card { bg, border: edge(), radius, radius_bottom: radius, side: 2.0, top: 2.0, bottom: 2.0 }
 }
 
 pub fn Canvas.panel(mut c: Canvas, r: Rect, s: Card) {
@@ -146,6 +174,7 @@ pub fn Canvas.panel(mut c: Canvas, r: Rect, s: Card) {
     put_color(mut c, s.bg)
     put_color(mut c, s.border)
     c.ops.push(s.shadow)
+    c.ops.push(if s.brass { 1.0 } else { 0.0 })
 }
 
 @derive(Copy, Eq)

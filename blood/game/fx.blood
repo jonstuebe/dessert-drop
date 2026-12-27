@@ -50,7 +50,7 @@ pub struct Glow {
     rot: f32
     turn: f32
     tint: Color
-    additive: bool
+    mix: Mix
 }
 
 @derive(Copy)
@@ -210,18 +210,18 @@ pub fn Fx.merge(mut fx: Fx, mut rng: std.rand.Rng, now: f64, x: f32, y: f32, tie
 pub fn Fx.flash(mut fx: Fx, mut rng: std.rand.Rng, now: f64, x: f32, y: f32, r: f32) {
     fx.glows.push(Glow {
         art: FX_PUFF, x, y, born: now, life: 0.24, from: r * 0.7, to: r * 2.1, rot: 0.0, turn: 0.0,
-        tint: rgba(1.0, 0.97, 0.86, 0.85), additive: true,
+        tint: rgba(1.0, 0.97, 0.86, 0.85), mix: .Add,
     })
     fx.glows.push(Glow {
         art: RAYS, x, y, born: now, life: 0.42, from: r * 1.2, to: r * 3.4,
-        rot: rng.range_f32(0.0, std.f32.TAU), turn: 0.7, tint: rgba(1.0, 0.98, 0.9, 0.75), additive: false,
+        rot: rng.range_f32(0.0, std.f32.TAU), turn: 0.7, tint: rgba(1.0, 0.98, 0.9, 0.75), mix: .Over,
     })
 }
 
 pub fn Fx.glow(mut fx: Fx, now: f64, x: f32, y: f32, r: f32) {
     fx.glows.push(Glow {
         art: FX_PUFF, x, y, born: now, life: 0.7, from: r, to: r * 2.2, rot: 0.0, turn: 0.0,
-        tint: Color { a: 0.9, ..hex(0xFFE7A0) }, additive: false,
+        tint: Color { a: 0.9, ..hex(0xFFE7A0) }, mix: .Over,
     })
 }
 
@@ -343,7 +343,7 @@ pub fn Fx.draw(fx: Fx, mut c: Canvas, now: f64) {
         let r = lerp(g.from, g.to, cubic_out(t))
         c.sprite(Sprite {
             art: g.art, x: g.x, y: g.y, w: g.to * 2.0, h: g.to * 2.0, rot: g.rot + g.turn * t,
-            sx: r / g.to, sy: r / g.to, tint: g.tint.fade(1.0 - t), additive: g.additive,
+            sx: r / g.to, sy: r / g.to, tint: g.tint.fade(1.0 - t), mix: g.mix,
         })
     }
     for b in fx.bits {

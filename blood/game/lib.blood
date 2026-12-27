@@ -106,13 +106,13 @@ priv fn copy_out(from: Vec<f32>, words: std.bytes.Bytes, mut ops: [f32], mut tex
     for i in 0..std.num.min(bytes.len(), text.len()) { text[i] = bytes[i] }
 }
 
-/// The host's shopping list, one name per line: pictures as "art/NAME W H" in id order, then
+/// The host's shopping list, one name per line: pictures as "art/NAME W H MOST" in id order, then
 /// sounds as "sfx/NAME" in the order `EV_PLAY` numbers them. Returns its length in bytes.
 @export("game_assets") pub fn game_assets(mut out: [u8]) -> u32 {
     let list: str = ""
     for i in 0..ART_COUNT {
         let a = art(i)
-        list.push("art/${a.file} ${a.w} ${a.h}\n")
+        list.push("art/${a.file} ${a.w} ${a.h} ${a.most}\n")
     }
     for s in SOUND_FILES { list.push("sfx/$s\n") }
     for i in 0..std.num.min(list.len(), out.len()) { out[i] = list.byte(i) }

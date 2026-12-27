@@ -147,23 +147,50 @@ test "words wrap at spaces and never past the limit" {
     assert m.wrap(.W500, 20.0, "one", 5.0) == ["one"]
 }
 
-test "the ladder is laid out as Godot measured it" {
+test "the shelf is evenly filled and clears the score plates" {
     let s = ladder_slots()
     assert s.len() == 9
-    // from the running Godot game: the wedding cake's picture is 153 by 180, 2.25 px per art unit
-    assert std.f32.abs(s[8].h - 135.0) < 0.1
-    assert std.f32.abs(s[8].cx() - 636.0) < 0.6
-    assert std.f32.abs(s[4].cx() - 247.3) < 0.6
+    for i in 1..9 { assert std.f32.abs(s[i].x - s[i - 1].x - s[i - 1].w - (s[1].x - s[0].x - s[0].w)) < 0.01 }
+    assert std.f32.abs(s[8].x + s[8].w - 686.0) < 0.1
+    // the plates end 111 px down
+    for r in s { assert r.y > 113.0 && std.f32.abs(r.y + r.h - 226.0) < 0.01 }
+}
+
+priv fn luminance(c: Color) -> f32 {
+    let parts: [f32; 3] = [c.r, c.g, c.b]
+    let weight: [f32; 3] = [0.2126, 0.7152, 0.0722]
+    let sum: f32 = 0.0
+    for i in 0..3 {
+        let v = parts[i]
+        sum += weight[i] * if v <= 0.04045 { v / 12.92 } else { std.f32.pow((v + 0.055) / 1.055, 2.4) }
+    }
+    sum
+}
+
+priv fn contrast(a: Color, b: Color) -> f32 {
+    let x = luminance(a) + 0.05
+    let y = luminance(b) + 0.05
+    std.f32.max(x, y) / std.f32.min(x, y)
+}
+
+test "text can be read on what it is written on" {
+    let pairs = [
+        (ink(), surface()), (ink(), line_color()), (ink(), white(1.0)), (muted(), surface()), (muted(), line_color()),
+        (muted(), white(1.0)), (accent(), surface()), (white(1.0), accent()), (white(1.0), accent().lightened(0.08)),
+        (gold_ink(), white(1.0)), (cream(), lacquer().lightened(0.12)), (cream(), green()),
+        (Perk.Pop.lip(), white(1.0)), (Perk.Sweep.lip(), white(1.0)), (Perk.Upgrade.lip(), white(1.0)),
+    ]
+    for p in pairs { assert contrast(p.0, p.1) >= 4.5 }
 }
 
 /// Walks a command list as web/host.js does; false if it does not end exactly where it should.
 priv fn well_formed(ops: Vec<f32>) -> bool {
-    let sizes: [u64; 13] = [0, 1, 11, 5, 6, 7, 6, 14, 16, 12, 6, 0, 1]
+    let sizes: [u64; 15] = [0, 1, 11, 5, 6, 7, 6, 15, 16, 12, 6, 0, 1, 5, 5]
     let i: u64 = 0
     let depth: u64 = 0
     while i < ops.len() {
         let op = ops[i].to_u64()
-        if op == 0 || op > 12 { return false }
+        if op == 0 || op > 14 { return false }
         if op == 10 { depth += 1 }
         if op == 11 {
             if depth == 0 { return false }

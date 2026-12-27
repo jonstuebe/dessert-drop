@@ -93,14 +93,128 @@ function readGodotSave() {
 
 // ---------- drawing ----------
 
+// The pictures. The downloaded files stay in memory as they came; decoded, they are only kept as
+// copies at the size this screen shows them, because full size they would fill an older phone.
+//
+// A picture is one file, or a sheet of `frames` cells: the same dessert, upright, lit as if it had
+// been turned by k / frames of a circle, so that its shine stays put while it tumbles.
+class Art {
+	// `list` has { name, w, h, most } per picture, `most` being the widest the game draws it;
+	// `looks` has an entry of assets/art/manifest.json for each that is not a plain SVG.
+	constructor(list, looks) {
+		this.items = list.map(({ name, ...item }) => ({ file: name + '.svg', frames: 1, cols: 1, ...looks[name], ...item, copy: null }));
+		this.scale = 0;
+		this.wanted = 0;
+		this.making = null;
+	}
+
+	load(step) {
+		return Promise.all(this.items.map(async (item) => {
+			item.blob = await fetched('art/' + item.file).then((r) => r.blob());
+			step();
+		}));
+	}
+
+	// Makes copies for `scale` device pixels per game pixel. Until they are done the old ones serve.
+	// Calls overlap when a window is being resized: only the last scale asked for counts.
+	async fit(scale, again) {
+		if (scale === this.wanted && !again) {
+			return this.making;
+		}
+		this.wanted = scale;
+		const making = (async () => {
+			const copies = [];
+			for (const item of this.items) {
+				copies.push(await copyOf(item, scale));
+				if (this.making !== making) {
+					return false; // overtaken
+				}
+			}
+			this.items.forEach((item, i) => {
+				item.copy = copies[i];
+			});
+			this.scale = scale;
+			return true;
+		})();
+		this.making = making;
+		return making;
+	}
+}
+
+async function decoded(blob) {
+	if (blob.type !== 'image/svg+xml' && window.createImageBitmap) {
+		return createImageBitmap(blob);
+	}
+	const url = URL.createObjectURL(blob);
+	const img = new Image();
+	img.src = url;
+	try {
+		await img.decode();
+	} finally {
+		URL.revokeObjectURL(url);
+	}
+	return img;
+}
+
+// A canvas of `item`'s frames in a row of columns, each cell `w` by `h` device pixels.
+async function copyOf(item, scale) {
+	const image = await decoded(item.blob);
+	const { frames, cols } = item;
+	const rows = Math.ceil(frames / cols);
+	const vector = image instanceof Image;
+	const sw = vector ? 0 : image.width / cols;
+	const sh = vector ? 0 : image.height / rows;
+	const wide = item.most * scale;
+	// never larger than the file, which would only cost memory
+	let w = Math.max(1, Math.round(vector ? wide : Math.min(wide, sw)));
+	const h = Math.max(1, Math.round(w * item.h / item.w));
+	const b = document.createElement('canvas');
+	b.width = w * cols;
+	b.height = h * rows;
+	const c = b.getContext('2d');
+	c.imageSmoothingQuality = 'high';
+	if (vector) {
+		c.drawImage(image, 0, 0, w, h);
+	} else {
+		for (let k = 0; k < frames; k++) {
+			const x = k % cols, y = Math.floor(k / cols);
+			shrink(c, image, x * sw, y * sh, sw, sh, x * w, y * h, w, h);
+		}
+		image.close && image.close();
+	}
+	return { canvas: b, w, h };
+}
+
+const spare = [];
+
+// drawImage from a rectangle to a smaller one, halving on the way: browsers sample too few pixels
+// when they shrink a picture a lot in one go, which makes fine lines sparkle.
+function shrink(c, from, sx, sy, sw, sh, dx, dy, dw, dh) {
+	let n = 0;
+	while (sw > 2 * dw && sh > 2 * dh) {
+		const w = Math.ceil(sw / 2), h = Math.ceil(sh / 2);
+		const b = spare[n] || (spare[n] = document.createElement('canvas'));
+		n = 1 - n;
+		b.width = w;
+		b.height = h;
+		const half = b.getContext('2d');
+		half.imageSmoothingQuality = 'high';
+		half.drawImage(from, sx, sy, sw, sh, 0, 0, w, h);
+		from = b;
+		sx = sy = 0;
+		sw = w;
+		sh = h;
+	}
+	c.drawImage(from, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
 // Runs draw commands. Pictures, panels and lines of text are kept as bitmaps at device resolution,
 // so a frame is mostly image copies.
 class Painter {
-	constructor(canvas, images, names) {
+	constructor(canvas, art) {
 		this.canvas = canvas;
 		this.ctx = canvas.getContext('2d', { alpha: false });
-		this.images = images;
-		this.names = names;
+		this.art = art;
 		this.scale = 1; // device pixels per game pixel
 		this.bitmaps = new Map();
 		this.pixels = 0;
@@ -109,6 +223,7 @@ class Painter {
 		canvas.addEventListener('contextrestored', () => {
 			this.forget();
 			this.vignette = makeVignette();
+			this.refit(true);
 		});
 	}
 
@@ -119,6 +234,19 @@ class Painter {
 		this.canvas.style.width = w + 'px';
 		this.canvas.style.height = h + 'px';
 		this.forget();
+	}
+
+	// Copies the pictures before the first frame, whose view scale is `scale`.
+	prepare(scale) {
+		this.scale = scale * this.dpr;
+		return this.refit(false);
+	}
+
+	// Has the pictures copied for the current scale, and drops what was made from the old copies.
+	async refit(again) {
+		if (await this.art.fit(this.scale, again)) {
+			this.forget();
+		}
 	}
 
 	forget() {
@@ -151,21 +279,93 @@ class Painter {
 		return b;
 	}
 
-	picture(id, w, h, rgb) {
+	// Frame 0 of a picture at one size, in a tint, without its own colours if `grey`.
+	picture(id, w, h, rgb, grey) {
+		const { copy } = this.art.items[id];
 		const pw = Math.max(1, Math.round(w * this.scale));
 		const ph = Math.max(1, Math.round(h * this.scale));
-		return this.bitmap('p' + id + ' ' + pw + ' ' + ph + ' ' + rgb, pw, ph, (c) => {
+		if (rgb === 0xffffff && !grey && this.art.items[id].frames === 1 && copy.w === pw && copy.h === ph) {
+			return copy.canvas;
+		}
+		return this.bitmap('p' + id + ' ' + pw + ' ' + ph + ' ' + rgb + (grey ? ' g' : ''), pw, ph, (c) => {
 			c.imageSmoothingQuality = 'high';
-			c.drawImage(this.images[id], 0, 0, pw, ph);
-			if (rgb !== 0xffffff) {
+			shrink(c, copy.canvas, 0, 0, copy.w, copy.h, 0, 0, pw, ph);
+			if (rgb !== 0xffffff || grey) {
+				if (grey) {
+					c.globalCompositeOperation = 'saturation';
+					c.fillStyle = '#808080';
+					c.fillRect(0, 0, pw, ph);
+				}
 				// multiply by the tint, then put the picture's own transparency back
 				c.globalCompositeOperation = 'multiply';
 				c.fillStyle = css(rgb, 1);
 				c.fillRect(0, 0, pw, ph);
 				c.globalCompositeOperation = 'destination-in';
-				c.drawImage(this.images[id], 0, 0, pw, ph);
+				shrink(c, copy.canvas, 0, 0, copy.w, copy.h, 0, 0, pw, ph);
 			}
 		});
+	}
+
+	// Draws a lit sheet on the unit square, fading between the two frames nearest to its turn.
+	lit({ copy, frames, cols }, rot, alpha) {
+		const c = this.ctx;
+		const at = ((rot / (2 * Math.PI)) % 1 + 1) % 1 * frames;
+		const first = Math.floor(at);
+		const part = at - first;
+		const cell = (k, a) => {
+			k %= frames;
+			c.globalAlpha = a;
+			c.drawImage(copy.canvas, k % cols * copy.w, Math.floor(k / cols) * copy.h, copy.w, copy.h, -0.5, -0.5, 1, 1);
+		};
+		if (part < 0.97) {
+			cell(first, alpha);
+		}
+		if (part > 0.03) {
+			cell(first + 1, part < 0.97 ? alpha * part : alpha);
+		}
+	}
+
+	// Draws a picture `w` by `h` keeping its corners' shape and stretching only between them.
+	plate(id, x, y, w, h) {
+		const k = this.scale;
+		const { copy, w: aw, h: ah, slice: [l, t, r, b] } = this.art.items[id];
+		const whole = this.bitmap('n' + [id, w, h].join(' '), w * k, h * k, (c, bw, bh) => {
+			const u = copy.w / aw;
+			const v = copy.h / ah;
+			const sx = [0, l * u, copy.w - r * u, copy.w];
+			const sy = [0, t * v, copy.h - b * v, copy.h];
+			const dx = [0, Math.round(l * k), Math.round(bw - r * k), bw];
+			const dy = [0, Math.round(t * k), Math.round(bh - b * k), bh];
+			for (let j = 0; j < 3; j++) {
+				for (let i = 0; i < 3; i++) {
+					c.drawImage(copy.canvas, sx[i], sy[j], sx[i + 1] - sx[i], sy[j + 1] - sy[j],
+						dx[i], dy[j], dx[i + 1] - dx[i], dy[j + 1] - dy[j]);
+				}
+			}
+		});
+		this.stamp(whole, x, y, 0, 0);
+	}
+
+	// Repeats a picture sideways across the whole canvas, one copy starting at the game point (x, y).
+	strip(id, x, y, w, h) {
+		const c = this.ctx;
+		const m = this.m;
+		const { copy, blend } = this.art.items[id];
+		// whole pixels, so there are no seams
+		const pw = Math.max(1, Math.round(w * this.scale));
+		const ph = Math.round((y + h) * m[3] + m[5]) - Math.round(y * m[3] + m[5]);
+		const top = Math.round(y * m[3] + m[5]);
+		let left = Math.round(x * m[0] + m[4]) % pw;
+		if (left > 0) {
+			left -= pw;
+		}
+		c.setTransform(1, 0, 0, 1, 0, 0);
+		c.globalAlpha = this.alpha;
+		c.globalCompositeOperation = blend || 'source-over';
+		for (; left < this.canvas.width; left += pw) {
+			c.drawImage(copy.canvas, 0, 0, copy.w, copy.h, left, top, pw, ph);
+		}
+		c.globalCompositeOperation = 'source-over';
 	}
 
 	// Draws `b` with its (ox, oy) device pixel at the game point (x, y), on whole pixels unless turned.
@@ -206,15 +406,16 @@ class Painter {
 				if (k !== this.scale) {
 					this.scale = k;
 					this.forget();
+					this.refit(false);
 				}
 				this.m = [k, 0, 0, k, 0, 0];
 				break;
 			}
 			case 2: { // sprite
 				const id = ops[i], x = ops[i + 1], y = ops[i + 2], w = ops[i + 3], h = ops[i + 4], rot = ops[i + 5];
-				const sx = ops[i + 6], sy = ops[i + 7], rgb = ops[i + 8], a = ops[i + 9], add = ops[i + 10];
+				const sx = ops[i + 6], sy = ops[i + 7], rgb = ops[i + 8], a = ops[i + 9], how = ops[i + 10];
 				i += 11;
-				const b = this.picture(id, w, h, rgb);
+				const item = this.art.items[id];
 				const m = this.m;
 				const cos = Math.cos(rot), sin = Math.sin(rot);
 				const ux = w * sx, uy = h * sy;
@@ -224,11 +425,16 @@ class Painter {
 					(m[2] * cos - m[0] * sin) * uy, (m[3] * cos - m[1] * sin) * uy,
 					m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
 				c.globalAlpha = this.alpha * a;
-				if (add) {
-					c.globalCompositeOperation = 'lighter';
+				const blend = how === 1 ? 'lighter' : item.blend;
+				if (blend) {
+					c.globalCompositeOperation = blend;
 				}
-				c.drawImage(b, -0.5, -0.5, 1, 1);
-				if (add) {
+				if (item.frames > 1 && rgb === 0xffffff && how !== 2 && w * this.scale > 0.75 * item.copy.w) {
+					this.lit(item, rot, this.alpha * a);
+				} else {
+					c.drawImage(this.picture(id, w, h, rgb, how === 2), -0.5, -0.5, 1, 1);
+				}
+				if (blend) {
 					c.globalCompositeOperation = 'source-over';
 				}
 				break;
@@ -267,8 +473,8 @@ class Painter {
 				i += 6;
 				break;
 			case 7: // card
-				this.card(ops.subarray(i, i + 14));
-				i += 14;
+				this.card(ops.subarray(i, i + 15));
+				i += 15;
 				break;
 			case 8: // text
 				this.text(ops.subarray(i, i + 14), slice(text, ops[i + 14], ops[i + 15]));
@@ -300,6 +506,14 @@ class Painter {
 				c.globalAlpha = ops[i++];
 				c.drawImage(this.vignette, 0, 0, this.canvas.width, this.canvas.height);
 				break;
+			case 13: // picture repeated sideways
+				this.strip(ops[i], ops[i + 1], ops[i + 2], ops[i + 3], ops[i + 4]);
+				i += 5;
+				break;
+			case 14: // picture with a rim that does not stretch
+				this.plate(ops[i], ops[i + 1], ops[i + 2], ops[i + 3], ops[i + 4]);
+				i += 5;
+				break;
 			default:
 				throw new Error('Unknown draw command ' + ops[i - 1] + ' at ' + (i - 1));
 			}
@@ -307,27 +521,27 @@ class Painter {
 	}
 
 	card(a) {
-		const [x, y, w, h, radius, radiusBottom, side, top, bottom, bg, bgA, edge, edgeA, shadow] = a;
+		const [x, y, w, h, radius, radiusBottom, side, top, bottom, bg, bgA, edge, edgeA, shadow, metal] = a;
 		const k = this.scale;
-		const pad = shadow > 0 ? 20 : 2;
+		const pad = shadow > 0 ? 30 : 2;
 		const b = this.bitmap('c' + [w, h, ...a.subarray(4)].join(' '), (w + 2 * pad) * k, (h + 2 * pad) * k, (c) => {
 			c.setTransform(k, 0, 0, k, pad * k, pad * k);
+			const r = Math.min(radius, h / 2, w / 2);
+			const rb = Math.min(radiusBottom, h / 2, w / 2);
 			if (shadow > 0) {
-				// fades out over 12 px around the card, 5 px lower
-				const steps = 12;
-				c.fillStyle = 'rgba(51, 20, 10, ' + shadow / steps + ')';
+				// the sun is up on the left, so it falls down and to the right; fades out over 18 px
+				const steps = 18;
+				c.fillStyle = 'rgba(28, 34, 22, ' + 1.6 * shadow / steps + ')';
 				for (let s = 0; s < steps; s++) {
-					const g = s + 0.5;
-					box(c, -g, 5 - g, w + 2 * g, h + 2 * g, Math.min(radius, h / 2) + g, radiusBottom && Math.min(radiusBottom, h / 2) + g);
+					const g = s - 3;
+					box(c, 5 - g, 9 - g, w + 2 * g, h + 2 * g, Math.max(r + g, 0), rb && Math.max(rb + g, 0));
 					c.fill();
 				}
 			}
-			const r = Math.min(radius, h / 2, w / 2);
-			const rb = Math.min(radiusBottom, h / 2, w / 2);
 			const inner = () => box(c, side, top, w - 2 * side, h - top - bottom,
 				Math.max(r - Math.min(side, top), 0), Math.max(rb - Math.min(side, bottom), 0));
 			if (side || top || bottom) {
-				c.fillStyle = css(edge, edgeA);
+				c.fillStyle = metal ? brass(c, h) : css(edge, edgeA);
 				box(c, 0, 0, w, h, r, rb);
 				if (bgA < 1) {
 					// see-through: leave the middle to the background colour
@@ -345,6 +559,23 @@ class Painter {
 					c.restore();
 				} else {
 					c.fill();
+				}
+				if (metal) {
+					// a lit upper edge, and the face sunk a little into the rim
+					c.save();
+					box(c, 0.8, 0.8, w - 1.6, h - 1.6, Math.max(r - 0.8, 0), Math.max(rb - 0.8, 0));
+					const shine = c.createLinearGradient(0, 0, 0, h);
+					shine.addColorStop(0, 'rgba(255, 244, 204, 0.95)');
+					shine.addColorStop(0.35, 'rgba(255, 244, 204, 0.1)');
+					shine.addColorStop(1, 'rgba(90, 52, 8, 0.5)');
+					c.strokeStyle = shine;
+					c.lineWidth = 1.6;
+					c.stroke();
+					inner();
+					c.strokeStyle = 'rgba(96, 58, 12, 0.65)';
+					c.lineWidth = 2.4;
+					c.stroke();
+					c.restore();
 				}
 			}
 			inner();
@@ -416,6 +647,17 @@ class Painter {
 
 function css(rgb, a) {
 	return 'rgba(' + (rgb >> 16 & 255) + ',' + (rgb >> 8 & 255) + ',' + (rgb & 255) + ',' + a + ')';
+}
+
+// Polished brass from the top of a card `h` tall to its bottom.
+function brass(c, h) {
+	const g = c.createLinearGradient(0, 0, h * 0.25, h);
+	g.addColorStop(0, '#E9C36A');
+	g.addColorStop(0.3, '#B98630');
+	g.addColorStop(0.55, '#D9AC50');
+	g.addColorStop(0.8, '#97661D');
+	g.addColorStop(1, '#C4933A');
+	return g;
 }
 
 function mix(a, b, t) {
@@ -575,7 +817,10 @@ function assetList(x) {
 	const lines = slice(new Uint8Array(x.memory.buffer, p, n), 0, n).trim().split('\n');
 	x.blood_free(p, n, 16);
 	return {
-		art: lines.filter((l) => l.startsWith('art/')).map((l) => l.split(' ')[0]),
+		art: lines.filter((l) => l.startsWith('art/')).map((l) => {
+			const [path, w, h, most] = l.split(' ');
+			return { name: path.slice(4), w: Number(w), h: Number(h), most: Number(most) };
+		}),
 		sfx: lines.filter((l) => l.startsWith('sfx/')),
 	};
 }
@@ -608,15 +853,6 @@ async function fetched(url) {
 	return r;
 }
 
-function picture(url) {
-	return new Promise((resolve, reject) => {
-		const img = new Image();
-		img.onload = () => resolve(img);
-		img.onerror = () => reject(new Error('Could not download ' + url + '.'));
-		img.src = url;
-	});
-}
-
 function glyphWidths(ctx) {
 	const widths = new Float32Array(FONTS.length * GLYPHS);
 	for (let f = 0; f < FONTS.length; f++) {
@@ -633,7 +869,7 @@ function glyphWidths(ctx) {
 export async function start(canvas, progress, failed) {
 	// The game names its art and sounds, so only the first few files are known up front: they take
 	// the first part of the bar, whatever their number.
-	const FIRST = 3;
+	const FIRST = 4;
 	const FIRST_PART = 0.3;
 	let done = 0;
 	let rest = 0;
@@ -647,16 +883,18 @@ export async function start(canvas, progress, failed) {
 		document.fonts.add(await face.load());
 		step();
 	};
-	const [module] = await Promise.all([
+	const [module, looks] = await Promise.all([
 		fetched('game.wasm').then((r) => r.arrayBuffer()).then((b) => WebAssembly.instantiate(b, {})).then(step),
+		fetched('art/manifest.json').then((r) => r.json()).then(step),
 		font('DD Round', 'fonts/Fredoka.ttf', '300 700'),
 		font('DD Title', 'fonts/LilitaOne.ttf', '400'),
 	]);
 	const x = module.instance.exports;
 	const list = assetList(x);
-	rest = list.art.length + list.sfx.length;
-	const [images, sounds] = await Promise.all([
-		Promise.all(list.art.map((f) => picture(f + '.svg').then(step))),
+	rest = list.art.length + list.sfx.length + 1;
+	const art = new Art(list.art, looks.art);
+	const [, sounds] = await Promise.all([
+		art.load(step),
 		Promise.all(list.sfx.map((f) => fetched(f + '.wav').then((r) => r.arrayBuffer()).then(step))),
 	]);
 
@@ -675,7 +913,7 @@ export async function start(canvas, progress, failed) {
 
 	let kept = stored(SAVE_KEY); // the save as this tab last read or wrote it
 	const game = new Game(x, crypto.getRandomValues(new Uint32Array(1))[0], kept || '');
-	const painter = new Painter(canvas, images);
+	const painter = new Painter(canvas, art);
 	const speaker = new Speaker(sounds);
 	game.withBytes(glyphWidths(painter.ctx), (p, n) => x.game_metrics(game.h, p, n));
 
@@ -777,6 +1015,10 @@ export async function start(canvas, progress, failed) {
 		x.game_resize(game.h, w, h);
 	}
 	guard(fit);
+	// the first copies are made behind the preloader
+	x.game_frame(game.h, 0);
+	await painter.prepare(game.read(0)[0][1]);
+	step();
 
 	// ---- frames ----
 	let last = performance.now();

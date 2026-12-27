@@ -94,6 +94,7 @@ async function compile(output) {
 }
 
 // The pictures and sounds the game asks for, as paths under assets/ (see `game_assets`).
+// Stops the build if the game's art table and the manifest disagree about a picture's size.
 async function assetNames(wasm) {
 	const { instance } = await WebAssembly.instantiate(fs.readFileSync(wasm), {});
 	const x = instance.exports;
@@ -101,9 +102,15 @@ async function assetNames(wasm) {
 	const n = x.game_assets(0, 0);
 	const p = x.blood_alloc(n, 16) >>> 0;
 	x.game_assets(p, n);
+	const looks = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/art/manifest.json'), 'utf8')).art;
 	return Buffer.from(x.memory.buffer, p, n).toString().trim().split('\n').map((line) => {
-		const file = line.split(' ')[0];
-		return file + (file.startsWith('art/') ? '.svg' : '.wav');
+		const [file, w, h] = line.split(' ');
+		if (!file.startsWith('art/')) return `${file}.wav`;
+		const look = looks[file.slice(4)];
+		if (look && (look.w !== Number(w) || look.h !== Number(h))) {
+			fail(`blood/game/art.blood says ${file} is ${w} by ${h}, assets/art/manifest.json ${look.w} by ${look.h}`);
+		}
+		return look ? `art/${look.file}` : `${file}.svg`;
 	});
 }
 
@@ -123,6 +130,7 @@ for (const file of fs.readdirSync(path.join(ROOT, 'web/public'))) {
 for (const size of [144, 180, 512]) copy(`assets/app_icon/icon_${size}.png`, `index.${size}x${size}.png`);
 copy('assets/app_icon/icon_180.png', 'index.apple-touch-icon.png');
 for (const font of ['Fredoka.ttf', 'LilitaOne.ttf']) copy(`assets/fonts/${font}`, `fonts/${font}`);
+copy('assets/art/manifest.json', 'art/manifest.json');
 for (const file of await assetNames(path.join(OUT, 'game.wasm'))) copy(`assets/${file}`, file);
 
 // The service worker keeps everything but the link-preview picture, under a version made from the
