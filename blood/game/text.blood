@@ -1,0 +1,58 @@
+namespace game
+
+/// Advance widths of the characters 32..=126 and then "★", in ems, one row per `Font`. The host
+/// measures them once the fonts are loaded; until then every character counts as half an em.
+pub struct Metrics { pub widths: Vec<f32> }
+
+pub const GLYPHS: u64 = 96
+
+pub fn Metrics.new() -> Metrics { Metrics { widths: [] } }
+
+pub fn Metrics.width(m: Metrics, font: Font, size: f32, s: str) -> f32 {
+    let w: f32 = 0.0
+    for ch in s.chars() {
+        let g: u64 = if ch >= 32 && ch <= 126 { (ch - 32).to_u64() } else { GLYPHS - 1 }
+        let at = font.index() * GLYPHS + g
+        w += if at < m.widths.len() { m.widths[at] } else { 0.5 }
+    }
+    w * size
+}
+
+/// Splits `s` at spaces into lines no wider than `limit`. A single word may stick out.
+pub fn Metrics.wrap(m: Metrics, font: Font, size: f32, s: str, limit: f32) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line: str = ""
+    for word in s.split(" ") {
+        let next = if line.is_empty() { word.clone() } else { "$line $word" }
+        if !line.is_empty() && m.width(font, size, next) > limit {
+            lines.push(move line)
+            line = word.clone()
+        } else {
+            line = move next
+        }
+    }
+    lines.push(move line)
+    lines
+}
+
+/// Height of the line box above the baseline, rounded the way Godot's text server does.
+pub fn ascent(font: Font, size: f32) -> f32 {
+    let em: f32 = if font == .Title { 0.923 } else { 0.974 }
+    std.f32.ceil(size * em)
+}
+
+/// Height of one line box. Lines of a wrapped label sit 3 px further apart than this.
+pub fn line_height(font: Font, size: f32) -> f32 {
+    let em: f32 = if font == .Title { 0.219 } else { 0.236 }
+    ascent(font, size) + std.f32.ceil(size * em)
+}
+
+pub fn commas(n: u64) -> str {
+    let digits = "$n"
+    let out: str = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}

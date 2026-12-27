@@ -1,0 +1,709 @@
+namespace game
+
+/// The whole game: the jar and its rules, the player's save, effects, HUD and sheet. The host calls
+/// `frame` and the input functions; everything else follows from them.
+///
+/// There are two clocks. `now` is the jar's: it advances in fixed steps and stops while the perks
+/// sheet is open. `ui_now` never stops and drives the HUD.
+pub struct Game {
+    pub world: physics.World
+    pub desserts: Vec<Dessert>
+    pub rng: std.rand.Rng
+    pub takes: Takes
+    pub now: f64
+    pub ui_now: f64
+    /// Real time not yet stepped.
+    pub owed: f64
+    pub score: u64
+    /// Biggest dessert seen in this jar.
+    pub biggest: Option<u64>
+    pub current: u64
+    pub next: u64
+    pub can_drop: bool
+    /// When dropping is allowed again.
+    pub ready: Option<Ready>
+    pub preview: Option<Preview>
+    pub over: bool
+    pub new_best: bool
+    /// The perk waiting for a tap on a dessert.
+    pub mode: Option<Perk>
+    pub aim_x: f32
+    /// 0 to 1, for the red glow.
+    pub danger: f32
+    pub shake: f32
+    pub shake_x: f32
+    pub shake_y: f32
+    pub aiming: bool
+    pub run_started: bool
+    pub hint: Hint
+    pub save: Save
+    pub last_land: f64
+    pub touches: Vec<Touch>
+    pub sweeps: Vec<Sweeping>
+    pub fx: Fx
+    pub hud: Hud
+    pub events: Events
+    pub canvas: Canvas
+    pub metrics: Metrics
+    pub view: View
+}
+
+pub const STAGE_W: f32 = 720.0
+pub const STAGE_H: f32 = 1480.0
+pub const JAR_L: f32 = 82.0
+pub const JAR_R: f32 = 638.0
+pub const JAR_TOP: f32 = 425.0
+pub const JAR_BOTTOM: f32 = 1264.0
+pub const LOSE_Y: f32 = 480.0
+pub const DROP_Y: f32 = 340.0
+pub const DROP_COOLDOWN: f64 = 0.42
+pub const PERK_COOLDOWN: f64 = 0.35
+/// Seconds a new dessert may sit above the line.
+pub const GRACE: f64 = 1.5
+/// Seconds above the line before the game ends.
+pub const OVERFLOW_TIME: f32 = 2.2
+/// Speeds in the rules are written in these: px per 1/96 s.
+pub const PX: f32 = 96.0
+pub const STEP: f64 = 0.008333333333333333
+/// A slow frame runs at most this many steps, so the game slows down instead of jumping.
+pub const MAX_STEPS: u64 = 8
+
+@derive(Copy)
+pub struct Dessert {
+    pub body: physics.BodyId
+    pub tier: u64
+    pub born: f64
+    /// Already spoken for by a merge or a sweep.
+    pub merging: bool = false
+    pub over_time: f32 = 0.0
+    pub wobble: Wobble = .Still
+}
+
+/// How the picture is stretched; the body never is.
+@derive(Copy)
+pub enum Wobble { Still, Appear { at: f64 }, Squash { at: f64, k: f32 } }
+
+@derive(Copy)
+pub struct Ready { at: f64, animate: bool }
+
+@derive(Copy)
+pub struct Preview { shown: f64, animate: bool }
+
+@derive(Copy)
+pub enum Hint { Shown, Leaving { at: f64 } }
+
+/// Twins that met during the last step.
+@derive(Copy)
+pub struct Touch { a: physics.BodyId, b: physics.BodyId }
+
+/// A dessert the broom will reach at `at`.
+@derive(Copy)
+pub struct Sweeping { at: f64, body: physics.BodyId, tier: u64, k: u64 }
+
+@derive(Copy, Eq)
+pub enum Perk { Pop, Sweep, Upgrade }
+
+pub const PERKS: [Perk; 3] = [.Pop, .Sweep, .Upgrade]
+
+pub fn Perk.index(p: Perk) -> u64 {
+    match p {
+        .Pop => 0,
+        .Sweep => 1,
+        .Upgrade => 2,
+    }
+}
+
+pub fn Perk.cost(p: Perk) -> u64 { p.index() + 1 }
+
+pub fn Perk.name(p: Perk) -> str {
+    match p {
+        .Pop => "Pop",
+        .Sweep => "Sweep",
+        .Upgrade => "Upgrade",
+    }
+}
+
+pub fn Perk.verb(p: Perk) -> str {
+    match p {
+        .Pop => "pop",
+        .Sweep => "sweep",
+        .Upgrade => "upgrade",
+    }
+}
+
+pub fn Perk.icon(p: Perk) -> u32 { PERK_ICONS + p.index().to_u32() }
+
+/// Where the 720x1480 stage sits. `scale` is CSS pixels per game pixel; `w` and `h` are the window
+/// in game pixels, always at least the stage.
+@derive(Copy)
+pub struct View { pub scale: f32, pub w: f32, pub h: f32, pub ox: f32, pub oy: f32 }
+
+pub fn View.of(css_w: f32, css_h: f32) -> View {
+    let scale = std.f32.max(std.f32.min(css_w / STAGE_W, css_h / STAGE_H), 0.01)
+    let w = css_w / scale
+    let h = css_h / scale
+    View { scale, w, h, ox: std.f32.floor((w - STAGE_W) / 2.0), oy: std.f32.floor((h - STAGE_H) / 2.0) }
+}
+
+/// A new game. `stored` is the save, or `None` for a new player, who gets a welcome.
+pub fn Game.new(seed: u64, stored: Option<Save>) -> Game {
+    let rng = std.rand.seeded(seed)
+    let fx = Fx.new(mut rng)
+    let save = stored ?? Save {}
+    let g = Game {
+        world: jar(), desserts: [], rng, takes: Takes.new(), now: 0.0, ui_now: 0.0, owed: 0.0,
+        score: 0, biggest: .None, current: 0, next: 0, can_drop: true, ready: .None, preview: .None,
+        over: false, new_best: false, mode: .None, aim_x: 360.0, danger: 0.0, shake: 0.0, shake_x: 0.0,
+        shake_y: 0.0, aiming: false, run_started: false, hint: .Shown, save, last_land: -1.0,
+        touches: [], sweeps: [], fx: move fx, hud: Hud.new(save.coins), events: Events.new(),
+        canvas: Canvas.new(), metrics: Metrics.new(), view: View.of(STAGE_W, STAGE_H),
+    }
+    if stored is .None {
+        g.write_save()
+        g.hud.welcome = .Some(0.9)
+    }
+    deal(mut g)
+    g
+}
+
+/// Empties the jar for another go, keeping the save.
+pub fn Game.restart(mut g: Game) {
+    let fx = Fx.new(mut g.rng)
+    g.world = jar()
+    g.desserts.clear()
+    g.touches.clear()
+    g.sweeps.clear()
+    g.fx = move fx
+    g.hud = Hud.new(g.save.coins)
+    g.score = 0
+    g.biggest = .None
+    g.can_drop = true
+    g.ready = .None
+    g.over = false
+    g.new_best = false
+    g.mode = .None
+    g.danger = 0.0
+    g.shake = 0.0
+    g.aiming = false
+    g.run_started = false
+    g.hint = .Shown
+    g.now = 0.0
+    g.ui_now = 0.0
+    g.owed = 0.0
+    g.last_land = -1.0
+    deal(mut g)
+}
+
+priv fn deal(mut g: Game) {
+    g.current = drop_tier(g.rng.unit())
+    g.next = drop_tier(g.rng.unit())
+    g.preview = .Some(Preview { shown: 0.0, animate: false })
+    g.aim(360.0)
+}
+
+/// Gravity, walls and floor.
+priv fn jar() -> physics.World {
+    let w = physics.World.new(1750.0)
+    let h = JAR_BOTTOM - 200.0
+    w.add_box(JAR_L - 40.0, 200.0 + h / 2.0, 80.0, h + 80.0, 0.25, 0.05)
+    w.add_box(JAR_R + 40.0, 200.0 + h / 2.0, 80.0, h + 80.0, 0.25, 0.05)
+    w.add_box(360.0, JAR_BOTTOM + 40.0, JAR_R - JAR_L + 200.0, 80.0, 0.25, 0.05)
+    w
+}
+
+pub fn Game.write_save(mut g: Game) { g.events.save(g.save.encode()) }
+
+/// Takes over a save the old Godot game left behind, once the host has found it.
+pub fn Game.import_save(mut g: Game, text: str) -> bool {
+    let .Some(old) = Save.parse(text) else { return false }
+    // a save nobody has played on holds only the welcome coins, which were not meant for this player
+    let untouched = g.save == Save {} && !g.run_started
+    g.save = if untouched { old } else { g.save.merged(old) }
+    g.hud.welcome = .None
+    g.hud.coins_shown = g.save.coins
+    g.write_save()
+    true
+}
+
+/// Another tab saved. Its coins are the newest, since coins are spent as well as earned; the records
+/// only go up, and are saved again if ours are the higher.
+pub fn Game.sync_save(mut g: Game, text: str) {
+    let .Some(theirs) = Save.parse(text) else { return }
+    g.save = g.save.merged(theirs)
+    g.save.coins = theirs.coins
+    g.hud.coins_shown = g.save.coins
+    if g.mode is .Some(p) && g.save.coins < p.cost() { g.cancel_perk() }
+    if g.save != theirs { g.write_save() }
+}
+
+pub fn Game.play(mut g: Game, s: Sound, pitch: f32, volume_db: f32) {
+    let take = g.takes.next(s, mut g.rng)
+    g.events.play(take, pitch, volume_db)
+}
+
+pub fn Game.paused(g: Game) -> bool { g.hud.sheet.visible() && !g.over }
+
+// ---------- time ----------
+
+/// Advances everything by `dt` seconds of real time.
+pub fn Game.frame(mut g: Game, real_dt: f64) {
+    let dt = std.f64.clamp(real_dt, 0.0, STEP * MAX_STEPS.to_f64())
+    g.ui_now += dt
+    g.tick_hud()
+    if g.paused() { return }
+    g.owed += dt
+    while g.owed >= STEP {
+        g.owed -= STEP
+        g.step()
+    }
+    for k in g.fx.step(g.now, dt.to_f32(), mut g.rng) {
+        g.play(.Coin, 1.0 + k.to_f32() * 0.06, -6.0)
+        if k == 0 { g.show_coins(true) }
+    }
+    if g.shake > 0.0 {
+        g.shake = approach(g.shake, 0.0, dt.to_f32() * 40.0)
+        g.shake_x = g.rng.range_f32(-1.0, 1.0) * g.shake
+        g.shake_y = g.rng.range_f32(-1.0, 1.0) * g.shake
+    }
+}
+
+/// One fixed step of the jar.
+pub fn Game.step(mut g: Game) {
+    g.now += STEP
+    if g.ready is .Some(r) && g.now >= r.at {
+        g.ready = .None
+        if !g.over {
+            g.can_drop = true
+            if g.mode is .None { g.show_preview(r.animate) }
+            g.aim(g.aim_x)
+        }
+    }
+    sweep_due(mut g)
+    if g.over { return }
+    let touches = std.mem.take(mut g.touches)
+    for t in touches { g.merge(t.a, t.b) }
+    g.check_overflow()
+    if g.over { return }
+    g.world.step(STEP.to_f32())
+    for i in 0..g.world.contact_count() {
+        let c = g.world.contact(i)
+        g.touched(c)
+    }
+}
+
+// ---------- aiming and dropping ----------
+
+pub fn Game.aim(mut g: Game, x: f32) {
+    let half = tier_half_width(g.current)
+    g.aim_x = std.f32.clamp(x, JAR_L + half + 4.0, JAR_R - half - 4.0)
+}
+
+priv fn Game.show_preview(mut g: Game, animate: bool) { g.preview = .Some(Preview { shown: g.now, animate }) }
+
+/// Lets go of the dessert in hand. False while the next one is not ready.
+pub fn Game.drop(mut g: Game) -> bool {
+    if !g.can_drop || g.over || g.mode is .Some(_) { return false }
+    if !g.run_started {
+        g.run_started = true
+        g.events.run_active(true)
+    }
+    let vx = g.rng.range_f32(-0.3, 0.3) * PX
+    let va = g.rng.range_f32(-2.0, 2.0)
+    g.spawn(g.current, g.aim_x, DROP_Y, vx, 2.5 * PX, va, .Still)
+    let pitch = g.rng.range_f32(0.9, 1.1) * (1.15 - g.current.to_f32() * 0.08)
+    g.play(.Drop, pitch, -4.0)
+    g.current = g.next
+    g.next = drop_tier(g.rng.unit())
+    g.hud.next_at = g.ui_now
+    g.rest_hand(DROP_COOLDOWN, true)
+    true
+}
+
+/// Empties the hand for a moment. If it was already resting, the earlier end counts, as in Godot,
+/// and the next dessert then comes up the way that rest would have shown it.
+priv fn Game.rest_hand(mut g: Game, wait: f64, animate: bool) {
+    g.can_drop = false
+    g.preview = .None
+    let rest = Ready { at: g.now + wait, animate }
+    if g.ready is .Some(r) && r.at < rest.at { rest = r }
+    g.ready = .Some(rest)
+}
+
+/// Puts a dessert in the jar, inside the walls.
+pub fn Game.spawn(mut g: Game, tier: u64, x: f32, y: f32, vx: f32, vy: f32, va: f32, wobble: Wobble) -> physics.BodyId {
+    let half = tier_half_width(tier)
+    let px = std.f32.clamp(x, JAR_L + half + 2.0, JAR_R - half - 2.0)
+    let body = g.world.add_body(physics.BodyDef { vx, vy, va, ..physics.dessert(tier, px, y) })
+    g.desserts.push(Dessert { body, tier, born: g.now, wobble })
+    if tier >= (g.biggest ?? 0) { g.biggest = .Some(tier) }
+    body
+}
+
+pub fn Game.find(g: Game, id: physics.BodyId) -> Option<u64> { g.desserts.find_index { d => d.body == id } }
+
+/// Takes a dessert out and lets whatever rested on it fall.
+priv fn Game.remove(mut g: Game, id: physics.BodyId) {
+    g.desserts.retain { d => d.body != id }
+    g.world.remove_body(id)
+    g.world.wake_all()
+}
+
+// ---------- touching ----------
+
+pub fn Game.touched(mut g: Game, c: physics.Contact) {
+    let .Some(ia) = g.find(c.a) else { return }
+    let .Some(other) = c.b else {
+        let .Some(b) = g.world.body(c.a) else { return }
+        let speed = std.f32.hypot(c.a_vx_after, c.a_vy_after)
+        let t = g.desserts[ia].tier
+        let half = if std.f32.abs(std.f32.cos(b.angle)) > 0.7 { tier_half_height(t) } else { tier_half_width(t) }
+        if b.y + half > JAR_BOTTOM - 14.0 { g.dust(ia, b.x, JAR_BOTTOM - 4.0, speed) }
+        g.impact(ia, speed)
+        return
+    }
+    let .Some(ib) = g.find(other) else { return }
+    let a = g.desserts[ia]
+    let b = g.desserts[ib]
+    let twins = false
+    if a.tier == b.tier && !a.merging && !b.merging {
+        g.desserts[ia].merging = true
+        g.desserts[ib].merging = true
+        g.touches.push(Touch { a: a.body, b: b.body })
+        twins = true
+    }
+    let .Some(pa) = g.world.body(a.body) else { return }
+    let .Some(pb) = g.world.body(b.body) else { return }
+    // Godot told the newer body first, while it still saw the older one's speed from before the hit.
+    let settled = std.f32.hypot(c.a_vx_after - c.b_vx_after, c.a_vy_after - c.b_vy_after)
+    let a_newer = ia > ib
+    let first = if a_newer {
+        std.f32.hypot(c.a_vx_after - c.b_vx, c.a_vy_after - c.b_vy)
+    } else {
+        std.f32.hypot(c.b_vx_after - c.a_vx, c.b_vy_after - c.a_vy)
+    }
+    let newer = if a_newer { ia } else { ib }
+    let older = if a_newer { ib } else { ia }
+    // the newer of two twins only announced the merge
+    if !twins { g.impact(newer, first) }
+    let ra = physics.tier_radius(a.tier)
+    let k = ra / (ra + physics.tier_radius(b.tier))
+    g.dust(older, lerp(pa.x, pb.x, k), lerp(pa.y, pb.y, k), settled)
+    g.impact(older, settled)
+}
+
+/// A puff of flour at a hard landing.
+priv fn Game.dust(mut g: Game, i: u64, x: f32, y: f32, speed: f32) {
+    if speed < 420.0 || g.now - g.desserts[i].born < 0.05 { return }
+    g.fx.dust(mut g.rng, x, y, std.f32.clamp((speed - 420.0) / 900.0, 0.0, 1.0))
+}
+
+/// A bump and a small squash when something lands hard.
+priv fn Game.impact(mut g: Game, i: u64, speed: f32) {
+    let d = g.desserts[i]
+    if g.now - d.born >= 0.08 { g.land(speed, d.tier) }
+    if speed < 260.0 { return }
+    g.desserts[i].wobble = .Squash { at: g.now, k: std.f32.clamp((speed - 260.0) / 900.0, 0.0, 0.18) }
+}
+
+/// Louder for harder hits, lower for bigger desserts, and rate limited so a settling pile does not
+/// rattle.
+priv fn Game.land(mut g: Game, speed: f32, tier: u64) {
+    if speed < 240.0 || g.now - g.last_land < 0.08 { return }
+    g.last_land = g.now
+    let k = std.f32.clamp((speed - 240.0) / 1300.0, 0.0, 1.0)
+    let pitch = g.rng.range_f32(0.92, 1.08) * (1.25 - tier.to_f32() * 0.06)
+    g.play(.Land, pitch, lerp(-14.0, -3.0, std.f32.sqrt(k)))
+}
+
+// ---------- merging ----------
+
+pub fn Game.merge(mut g: Game, ida: physics.BodyId, idb: physics.BodyId) {
+    let .Some(ia) = g.find(ida) else { return }
+    let .Some(a) = g.world.body(ida) else { return }
+    let .Some(b) = g.world.body(idb) else { return }
+    let tier = g.desserts[ia].tier
+    let x = (a.x + b.x) / 2.0
+    let y = (a.y + b.y) / 2.0
+    g.remove(ida)
+    g.remove(idb)
+    g.clear_hint()
+    if tier == TOP {
+        g.add_score(TOP_POINTS)
+        g.celebrate(x, y, TOP, "Two wedding cakes!  +100")
+        return
+    }
+    let n = tier + 1
+    let points = tier_points(n)
+    g.add_score(points)
+    let vy = std.f32.min((a.vy + b.vy) / 2.0 * 0.3, 0.0) - (2.5 + n.to_f32() * 0.25) * PX
+    let va = g.rng.range_f32(-3.0, 3.0)
+    let born = g.spawn(n, x, y, (a.vx + b.vx) / 4.0, vy, va, .Appear(g.now))
+    g.push_away(x, y, physics.tier_radius(n), born)
+    g.hud.ladder_at[n] = g.ui_now
+    g.play(.Merge, 1.45 - n.to_f32() * 0.09, 0.0)
+    let coins = tier_coins(n)
+    if coins > 0 { g.award(coins, x, y - tier_half_height(n) - 30.0) }
+    if n >= 5 {
+        g.celebrate(x, y, n, "${tier_name(n)}!  +$points")
+    } else {
+        g.fx.merge(mut g.rng, g.now, x, y, n)
+        g.fx.words_at(mut g.rng, g.now, g.metrics, x, y - tier_half_height(n), "+$points", 30.0 + n.to_f32() * 4.0, hex(0xC2365A))
+    }
+    if n > g.save.reached {
+        g.save.reached = n
+        g.write_save()
+        let sub = if n == TOP { "You reached the top of the ladder!" } else { "Next up: ${tier_name(n + 1)}" }
+        g.toast(n.to_u32(), "New dessert: ${tier_name(n)}", move sub)
+        g.play(.Fanfare, 1.0, -3.0)
+    }
+}
+
+/// Pushes nearby desserts away from a merge so the new one has room.
+priv fn Game.push_away(mut g: Game, x: f32, y: f32, r: f32, skip: physics.BodyId) {
+    let reach = r * 2.4
+    for i in 0..g.world.body_count() {
+        let b = g.world.body_at(i)
+        if b.id == skip { continue }
+        let dx = b.x - x
+        let dy = b.y - y
+        let dist = std.f32.hypot(dx, dy)
+        if dist > 0.0 && dist < reach {
+            let f = 1.0 - dist / reach
+            let k = f * 3.2 * PX / dist
+            g.world.set_velocity(b.id, b.vx + dx * k, b.vy + dy * k - 1.2 * f * PX)
+        }
+    }
+}
+
+pub fn Game.add_score(mut g: Game, n: u64) {
+    g.hud.count_from(g.score_shown(), g.ui_now)
+    g.score += n
+}
+
+priv fn Game.celebrate(mut g: Game, x: f32, y: f32, tier: u64, move text: str) {
+    let r = physics.tier_radius(tier)
+    g.fx.glow(g.now, x, y, r * 1.4)
+    g.fx.flash(mut g.rng, g.now, x, y, r * 1.5)
+    g.fx.crumbs(mut g.rng, x, y, tier, 12 + tier * 2)
+    g.fx.confetti(mut g.rng, x, y, 18 + tier * 4)
+    g.fx.stars(mut g.rng, x, y, 10)
+    g.fx.ring(g.now, x, y, white(1.0), r)
+    g.fx.words_at(mut g.rng, g.now, g.metrics, x, y - tier_half_height(tier) - 10.0, move text, 40.0, hex(0xC2365A))
+    g.play(.Chime, 1.2 - (tier.to_f32() - 5.0) * 0.08, -4.0)
+    if tier >= 6 { g.shake = 10.0 + (tier.to_f32() - 6.0) * 4.0 }
+}
+
+priv fn Game.clear_hint(mut g: Game) {
+    if g.hint is .Shown { g.hint = .Leaving(g.now) }
+}
+
+// ---------- coins and perks ----------
+
+priv fn Game.award(mut g: Game, n: u64, x: f32, y: f32) {
+    g.save.coins += n
+    g.fx.coins_to(g.now, x, y, n, COIN_TARGET_X, COIN_TARGET_Y)
+    g.fx.words_at(mut g.rng, g.now, g.metrics, x, y - 40.0, "+$n coins", 34.0, gold_ink())
+    if !g.save.earned_once {
+        g.save.earned_once = true
+        g.toast(COIN, "You earned coins!", "Spend them on the perks below")
+    }
+    g.write_save()
+}
+
+priv fn Game.spend(mut g: Game, p: Perk) {
+    g.save.coins -= p.cost()
+    g.write_save()
+    g.show_coins(true)
+}
+
+/// A perk button was tapped.
+pub fn Game.start_perk(mut g: Game, p: Perk) {
+    if g.over { return }
+    let same = g.mode == .Some(p)
+    g.cancel_perk()
+    if same { return }
+    if g.save.coins < p.cost() {
+        g.refuse(p)
+        return
+    }
+    if p == .Sweep {
+        g.sweep()
+        return
+    }
+    if !g.desserts.any({ d => !d.merging && (p == .Pop || d.tier < TOP) }) {
+        g.toast(p.icon(), "Nothing to ${p.verb()} yet", "Drop some desserts first")
+        return
+    }
+    g.mode = .Some(p)
+    g.preview = .None
+}
+
+pub fn Game.cancel_perk(mut g: Game) {
+    if g.mode is .None { return }
+    g.mode = .None
+    if !g.over && g.can_drop {
+        g.show_preview(false)
+        g.aim(g.aim_x)
+    }
+}
+
+/// Whether the waiting perk can be used on this dessert.
+pub fn Game.is_target(g: Game, d: Dessert) -> bool { !d.merging && !(g.mode == .Some(.Upgrade) && d.tier == TOP) }
+
+/// The nearest target around a tap.
+priv fn Game.pick(g: Game, x: f32, y: f32) -> Option<Dessert> {
+    let best: Option<Dessert> = .None
+    let near = std.f32.INFINITY
+    for d in g.desserts {
+        if !g.is_target(d) { continue }
+        let .Some(b) = g.world.body(d.body) else { continue }
+        let dist = std.f32.hypot(b.x - x, b.y - y)
+        if dist < tier_reach(d.tier) + 10.0 && dist < near {
+            near = dist
+            best = .Some(d)
+        }
+    }
+    best
+}
+
+/// Uses the waiting perk on whatever is at (x, y). A tap on nothing keeps waiting.
+pub fn Game.use_perk_at(mut g: Game, x: f32, y: f32) -> bool {
+    let .Some(perk) = g.mode else { return false }
+    let .Some(d) = g.pick(x, y) else { return false }
+    let .Some(b) = g.world.body(d.body) else { return false }
+    g.remove(d.body)
+    g.spend(perk)
+    g.clear_hint()
+    let r = physics.tier_radius(d.tier)
+    if perk == .Pop {
+        g.fx.puff(mut g.rng, b.x, b.y, tier_tone(d.tier), 14)
+        g.fx.flash(mut g.rng, g.now, b.x, b.y, r * 1.2)
+        g.fx.crumbs(mut g.rng, b.x, b.y, d.tier, 14 + d.tier * 2)
+        g.fx.ring(g.now, b.x, b.y, white(1.0), r)
+        g.fx.words_at(mut g.rng, g.now, g.metrics, b.x, b.y - tier_half_height(d.tier), "Pop!", 40.0, hex(0xC2365A))
+        g.play(.Pop, 1.0, 0.0)
+    } else {
+        let n = d.tier + 1
+        let va = g.rng.range_f32(-2.0, 2.0)
+        let born = g.spawn(n, b.x, b.y, 0.0, -2.0 * PX, va, .Appear(g.now))
+        g.push_away(b.x, b.y, physics.tier_radius(n), born)
+        g.celebrate(b.x, b.y, n, "${tier_name(n)}!")
+        g.hud.ladder_at[n] = g.ui_now
+        g.play(.Upgrade, 1.0, 0.0)
+        if n > g.save.reached {
+            g.save.reached = n
+            g.write_save()
+        }
+    }
+    g.mode = .None
+    g.rest_hand(PERK_COOLDOWN, false)
+    true
+}
+
+priv fn Game.sweep(mut g: Game) {
+    let low: Option<u64> = .None
+    for d in g.desserts {
+        if !d.merging && d.tier <= (low ?? TOP) { low = .Some(d.tier) }
+    }
+    let .Some(tier) = low else {
+        g.toast(Perk.Sweep.icon(), "Nothing to sweep yet", "Drop some desserts first")
+        return
+    }
+    g.spend(.Sweep)
+    g.clear_hint()
+    g.play(.Sweep, 1.0, 0.0)
+    let n: u64 = 0
+    for i in 0..g.desserts.len() {
+        let d = g.desserts[i]
+        if d.merging || d.tier != tier { continue }
+        g.desserts[i].merging = true
+        g.sweeps.push(Sweeping { at: g.now + n.to_f64() * 0.06, body: d.body, tier, k: n })
+        n += 1
+    }
+    let plural = if n > 1 { "s" } else { "" }
+    g.fx.words_at(mut g.rng, g.now, g.metrics, 360.0, JAR_TOP + 120.0, "Swept $n ${tier_name_lower(tier)}$plural", 38.0, hex(0x1F68AC))
+}
+
+priv fn sweep_due(mut g: Game) {
+    if g.sweeps.is_empty() { return }
+    let sweeps = std.mem.take(mut g.sweeps)
+    for s in sweeps {
+        if g.now < s.at {
+            g.sweeps.push(s)
+            continue
+        }
+        let .Some(b) = g.world.body(s.body) else { continue }
+        g.fx.puff(mut g.rng, b.x, b.y, tier_tone(s.tier), 8)
+        g.fx.crumbs(mut g.rng, b.x, b.y, s.tier, 8)
+        g.fx.ring(g.now, b.x, b.y, white(1.0), physics.tier_radius(s.tier))
+        g.play(.Merge, 1.6 + s.k.to_f32() * 0.03, -8.0)
+        g.remove(s.body)
+    }
+}
+
+// ---------- overflow ----------
+
+/// How far above its centre a dessert reaches at this angle.
+pub fn top_of(tier: u64, angle: f32) -> f32 {
+    let hh = tier_half_height(tier)
+    if tier_is_circle(tier) { return hh }
+    std.f32.abs(tier_half_width(tier) * std.f32.sin(angle)) + std.f32.abs(hh * std.f32.cos(angle))
+}
+
+priv fn Game.check_overflow(mut g: Game) {
+    let in_danger = false
+    let lost: Vec<physics.BodyId> = []
+    for i in 0..g.desserts.len() {
+        let d = g.desserts[i]
+        let .Some(b) = g.world.body(d.body) else { continue }
+        if b.y > STAGE_H + 200.0 || b.x < -200.0 || b.x > STAGE_W + 200.0 {
+            lost.push(d.body)
+            continue
+        }
+        let resting_high = b.y - top_of(d.tier, b.angle) < LOSE_Y && std.f32.abs(b.vy) < 140.0
+        if g.now - d.born < GRACE || g.mode is .Some(_) || !resting_high {
+            g.desserts[i].over_time = 0.0
+            continue
+        }
+        in_danger = true
+        g.desserts[i].over_time = d.over_time + STEP.to_f32()
+        if g.desserts[i].over_time > OVERFLOW_TIME {
+            g.end()
+            return
+        }
+    }
+    for id in lost { g.remove(id) }
+    g.danger = approach(g.danger, if in_danger { 1.0 } else { 0.0 }, STEP.to_f32() * 3.0)
+}
+
+pub fn Game.end(mut g: Game) {
+    g.over = true
+    g.mode = .None
+    g.preview = .None
+    g.aiming = false
+    g.danger = 0.0
+    g.world.freeze_all()
+    g.new_best = g.score > g.save.best
+    if g.new_best {
+        g.save.best = g.score
+        g.write_save()
+    }
+    g.play(.GameOver, 1.0, 0.0)
+    g.hud.over_at = g.ui_now
+    g.events.run_active(false)
+}
+
+// ---------- sharing ----------
+
+pub const SHARE_URL: str = "https://dessert-drop.jonstuebe.com/"
+
+pub fn Game.share_text(g: Game) -> str {
+    let top = g.biggest ?? 0
+    let e = tier_emoji(top)
+    let name = tier_name(top)
+    let score = commas(g.score)
+    if g.new_best {
+        return "$e New high score in Dessert Drop: $score! I baked all the way up to a $name. Think you can beat it?"
+    }
+    "$e I scored $score in Dessert Drop and baked a $name. Think you can beat it?"
+}

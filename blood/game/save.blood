@@ -1,0 +1,57 @@
+namespace game
+
+/// What outlives a game. Stored as the same text Godot's ConfigFile wrote, so one parser reads both
+/// the old save and ours.
+@derive(Copy, Eq, Show)
+pub struct Save {
+    pub best: u64 = 0
+    /// Highest dessert ever baked. The four that drop are known from the start.
+    pub reached: u64 = 3
+    pub coins: u64 = 3
+    pub earned_once: bool = false
+}
+
+/// Reads a save. Unknown or damaged lines keep their defaults; `None` if there is no `[player]`.
+pub fn Save.parse(text: str) -> Option<Save> {
+    let save = Save {}
+    let found = false
+    let inside = false
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.starts_with("[") {
+            inside = line == "[player]"
+            found = found || inside
+            continue
+        }
+        if !inside { continue }
+        let eq = line.find("=") catch { NotFound { .. } => continue }
+        let key = line[..eq].trim()
+        let value = line[eq + 1..].trim()
+        if key == "best" { save.best = number(value) ?? save.best }
+        if key == "reached" { save.reached = std.num.clamp(number(value) ?? save.reached, 3, TOP) }
+        if key == "coins" { save.coins = number(value) ?? save.coins }
+        if key == "earned_once" { save.earned_once = value == "true" }
+    }
+    if found { .Some(save) } else { .None }
+}
+
+priv fn number(s: str) -> Option<u64> {
+    try { .Some(std.num.parse_u64(s)?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+pub fn Save.encode(s: Save) -> str {
+    "[player]\n\nbest=${s.best}\nreached=${s.reached}\ncoins=${s.coins}\nearned_once=${s.earned_once}\n"
+}
+
+/// The better of two saves, for an old save that turns up after the new game was already played.
+pub fn Save.merged(a: Save, b: Save) -> Save {
+    Save {
+        best: std.num.max(a.best, b.best),
+        reached: std.num.max(a.reached, b.reached),
+        coins: std.num.max(a.coins, b.coins),
+        earned_once: a.earned_once || b.earned_once,
+    }
+}

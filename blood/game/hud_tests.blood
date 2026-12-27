@@ -1,0 +1,221 @@
+namespace game
+
+/// A phone, 390 by 844, with the sheet fully open.
+priv fn sheet_game() -> Game {
+    let g = Game.new(7, .Some(Save { coins: 5 }))
+    g.view = View.of(390.0, 844.0)
+    g.open_sheet()
+    for _ in 0..40 { g.frame(0.016) }
+    g
+}
+
+/// Drags from `y0` to `y1` CSS px over `len` seconds and lets go.
+priv fn swipe(mut g: Game, y0: f32, y1: f32, len: f64) {
+    g.pointer_down(195.0, y0, 10.0)
+    for i in 1..11 {
+        let k = i.to_f32() / 10.0
+        g.pointer_move(195.0, lerp(y0, y1, k), 10.0 + len * k.to_f64(), false)
+    }
+    g.pointer_up(195.0, y1, 10.0 + len)
+}
+
+priv fn tap(mut g: Game, x: f32, y: f32) {
+    g.pointer_down(x, y, 5.0)
+    g.pointer_up(x, y, 5.05)
+}
+
+/// CSS position of a point on the stage.
+priv fn css(g: Game, x: f32, y: f32) -> (f32, f32) { ((x + g.view.ox) * g.view.scale, (y + g.view.oy) * g.view.scale) }
+
+test "the stage is centred and fills the narrow side" {
+    let phone = View.of(390.0, 844.0)
+    assert phone.w == 720.0 && phone.ox == 0.0 && phone.oy == 39.0
+    let wide = View.of(1480.0, 1480.0)
+    assert wide.scale == 1.0 && wide.ox == 380.0 && wide.oy == 0.0
+}
+
+test "a slow short drag springs back" {
+    let g = sheet_game()
+    swipe(mut g, 400.0, 460.0, 0.6)
+    assert !g.hud.sheet.closing()
+    for _ in 0..20 { g.frame(0.016) }
+    assert g.hud.sheet.offset(g.ui_now) == 0.0
+    assert g.paused()
+}
+
+test "a drag past a quarter of the sheet dismisses it" {
+    let g = sheet_game()
+    let quarter = g.sheet_layout().h / 4.0 * g.view.scale
+    swipe(mut g, 400.0, 400.0 + quarter + 20.0, 2.0)
+    assert g.hud.sheet.closing()
+    for _ in 0..20 { g.frame(0.016) }
+    assert !g.hud.sheet.visible() && !g.paused()
+}
+
+test "a quick flick dismisses it however short" {
+    let g = sheet_game()
+    swipe(mut g, 400.0, 460.0, 0.06)
+    assert g.hud.sheet.closing()
+}
+
+test "a flick that stops before letting go does not count" {
+    let g = sheet_game()
+    g.pointer_down(195.0, 400.0, 10.0)
+    g.pointer_move(195.0, 465.0, 10.02, false)
+    g.pointer_move(195.0, 530.0, 10.04, false)
+    g.pointer_up(195.0, 530.0, 10.19)
+    assert !g.hud.sheet.closing()
+}
+
+test "pulling up resists and stops at 48 px" {
+    let g = sheet_game()
+    g.pointer_down(195.0, 700.0, 10.0)
+    g.pointer_move(195.0, 680.0, 10.1, false)
+    g.pointer_move(195.0, 660.0, 10.2, false)
+    let pulled = g.hud.sheet.offset(g.ui_now)
+    assert pulled < -11.0 && pulled > -11.2
+    g.pointer_move(195.0, 100.0, 10.3, false)
+    assert g.hud.sheet.offset(g.ui_now) == -48.0
+}
+
+test "dragging from the Got it button does not press it" {
+    let g = sheet_game()
+    swipe(mut g, 801.0, 830.0, 1.0)
+    assert g.hud.sheet.visible() && !g.hud.sheet.closing()
+    for _ in 0..20 { g.frame(0.016) }
+    tap(mut g, 195.0, 801.0)
+    assert g.hud.sheet.closing()
+}
+
+test "tapping outside the sheet closes it without dropping anything" {
+    let g = sheet_game()
+    tap(mut g, 195.0, 100.0)
+    assert g.hud.sheet.closing()
+    assert g.desserts.is_empty()
+}
+
+test "a tap in the jar drops there" {
+    let g = Game.new(7, .Some(Save {}))
+    g.view = View.of(390.0, 844.0)
+    let (x, y) = css(g, 450.0, 700.0)
+    tap(mut g, x, y)
+    assert g.desserts.len() == 1
+    let .Some(b) = g.world.body(g.desserts[0].body) else { assert false; return }
+    assert std.f32.abs(b.x - 450.0) < 0.1
+}
+
+test "taps on the header and a cancelled touch drop nothing" {
+    let g = Game.new(7, .Some(Save {}))
+    g.view = View.of(390.0, 844.0)
+    let (x, y) = css(g, 360.0, 200.0)
+    tap(mut g, x, y)
+    let (_, jar) = css(g, 360.0, 700.0)
+    g.pointer_down(x, jar, 1.0)
+    g.pointer_cancel()
+    g.pointer_up(x, jar, 1.1)
+    assert g.desserts.is_empty()
+}
+
+test "a button only counts when the finger comes up on it" {
+    let g = Game.new(7, .Some(Save { coins: 5 }))
+    g.view = View.of(390.0, 844.0)
+    let r = perk_rect(.Pop)
+    let _ = g.spawn(1, 300.0, 1200.0, 0.0, 0.0, 0.0, .Still)
+    let (x, y) = css(g, r.cx(), r.cy())
+    g.pointer_down(x, y, 1.0)
+    assert g.is_down(.Perk(.Pop))
+    g.pointer_move(x, y - 200.0, 1.1, false)
+    assert !g.is_down(.Perk(.Pop))
+    g.pointer_up(x, y - 200.0, 1.2)
+    assert g.mode is .None
+    tap(mut g, x, y)
+    assert g.mode == .Some(.Pop)
+}
+
+test "opening the sheet cancels a waiting perk" {
+    let g = Game.new(7, .Some(Save { coins: 5 }))
+    let _ = g.spawn(1, 300.0, 1200.0, 0.0, 0.0, 0.0, .Still)
+    g.start_perk(.Pop)
+    assert g.mode == .Some(.Pop)
+    g.open_sheet()
+    assert g.mode is .None && g.preview is .Some(_) && g.save.coins == 5
+}
+
+test "words wrap at spaces and never past the limit" {
+    let m = Metrics.new()
+    assert m.wrap(.W500, 20.0, "one two three", 80.0) == ["one two", "three"]
+    assert m.wrap(.W500, 20.0, "one", 5.0) == ["one"]
+}
+
+test "the shelf is evenly filled and clears the score plates" {
+    let s = ladder_slots()
+    assert s.len() == 9
+    for i in 1..9 { assert std.f32.abs(s[i].x - s[i - 1].x - s[i - 1].w - (s[1].x - s[0].x - s[0].w)) < 0.01 }
+    assert std.f32.abs(s[8].x + s[8].w - 686.0) < 0.1
+    // the plates end 111 px down
+    for i in 0..9 {
+        assert s[i].y > 113.0
+        assert std.f32.abs(s[i].cy() + physics.tier_bottom(i) * ladder_scale(i) - 226.0) < 0.01
+    }
+}
+
+priv fn luminance(c: Color) -> f32 {
+    let parts: [f32; 3] = [c.r, c.g, c.b]
+    let weight: [f32; 3] = [0.2126, 0.7152, 0.0722]
+    let sum: f32 = 0.0
+    for i in 0..3 {
+        let v = parts[i]
+        sum += weight[i] * if v <= 0.04045 { v / 12.92 } else { std.f32.pow((v + 0.055) / 1.055, 2.4) }
+    }
+    sum
+}
+
+priv fn contrast(a: Color, b: Color) -> f32 {
+    let x = luminance(a) + 0.05
+    let y = luminance(b) + 0.05
+    std.f32.max(x, y) / std.f32.min(x, y)
+}
+
+test "text can be read on what it is written on" {
+    let pairs = [
+        (ink(), surface()), (ink(), line_color()), (ink(), white(1.0)), (muted(), surface()), (muted(), line_color()),
+        (muted(), white(1.0)), (accent(), surface()), (white(1.0), accent()), (white(1.0), accent().lightened(0.08)),
+        (gold_ink(), white(1.0)), (cream(), lacquer().lightened(0.12)), (cream(), green()),
+        (Perk.Pop.lip(), white(1.0)), (Perk.Sweep.lip(), white(1.0)), (Perk.Upgrade.lip(), white(1.0)),
+    ]
+    for p in pairs { assert contrast(p.0, p.1) >= 4.5 }
+}
+
+/// Walks a command list as web/host.js does; false if it does not end exactly where it should.
+priv fn well_formed(ops: Vec<f32>) -> bool {
+    let sizes: [u64; 16] = [0, 1, 11, 5, 6, 7, 6, 15, 16, 12, 6, 0, 1, 5, 5, 1]
+    let i: u64 = 0
+    let depth: u64 = 0
+    while i < ops.len() {
+        let op = ops[i].to_u64()
+        if op == 0 || op > 15 { return false }
+        if op == 10 { depth += 1 }
+        if op == 11 {
+            if depth == 0 { return false }
+            depth -= 1
+        }
+        i += 1 + sizes[op]
+    }
+    i == ops.len() && depth == 0
+}
+
+test "every screen draws a well-formed command list" {
+    let g = sheet_game()
+    g.draw()
+    assert well_formed(g.canvas.ops)
+    let over = Game.new(7, .Some(Save { coins: 5 }))
+    let _ = over.spawn(8, 300.0, 900.0, 0.0, 0.0, 0.0, .Still)
+    let _ = over.spawn(8, 500.0, 900.0, 0.0, 0.0, 0.0, .Still)
+    over.merge(over.desserts[0].body, over.desserts[1].body)
+    over.danger = 0.5
+    over.end()
+    for _ in 0..30 { over.frame(0.016) }
+    over.draw()
+    assert well_formed(over.canvas.ops)
+    assert std.text.from_utf8_lossy(over.canvas.text.view_of()).contains("The jar is full!")
+}

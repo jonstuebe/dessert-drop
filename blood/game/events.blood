@@ -1,0 +1,93 @@
+namespace game
+
+/// Things only the host can do, queued by the rules and drained after every frame and every input.
+/// Same encoding as `Canvas`: opcode, arguments, text beside it. web/host.js runs them.
+pub struct Events { pub ops: Vec<f32>, pub text: std.bytes.Bytes }
+
+pub const EV_PLAY: f32 = 1.0
+pub const EV_SAVE: f32 = 2.0
+pub const EV_SHARE: f32 = 3.0
+pub const EV_RUN_ACTIVE: f32 = 4.0
+pub const EV_AGAIN: f32 = 5.0
+
+@derive(Copy, Eq)
+pub enum Sound { Merge, Drop, Land, Chime, Coin, Pop, Sweep, Upgrade, Fanfare, GameOver, Tap, Nope }
+
+/// The sound files, in the order `EV_PLAY` numbers them: three takes each of merge, drop and land.
+pub const SOUND_FILES: [str; 18] = [
+    "merge_1", "merge_2", "merge_3", "drop_1", "drop_2", "drop_3", "land_1", "land_2", "land_3",
+    "chime", "coin", "pop", "sweep", "upgrade", "fanfare", "gameover", "tap", "nope",
+]
+
+priv fn sound_file(s: Sound) -> u64 {
+    match s {
+        .Merge => 0,
+        .Drop => 3,
+        .Land => 6,
+        .Chime => 9,
+        .Coin => 10,
+        .Pop => 11,
+        .Sweep => 12,
+        .Upgrade => 13,
+        .Fanfare => 14,
+        .GameOver => 15,
+        .Tap => 16,
+        .Nope => 17,
+    }
+}
+
+/// Picks takes so the same one never plays twice running.
+@derive(Copy)
+pub struct Takes { last: [u64; 3] }
+
+pub fn Takes.new() -> Takes { Takes { last: [3, 3, 3] } }
+
+pub fn Takes.next(mut t: Takes, s: Sound, mut rng: std.rand.Rng) -> u64 {
+    let base = sound_file(s)
+    if base > 6 { return base }
+    let kind = base / 3
+    let last = t.last[kind]
+    let take = if last > 2 { rng.below(3) } else { (last + 1 + rng.below(2)) % 3 }
+    t.last[kind] = take
+    base + take
+}
+
+pub fn Events.new() -> Events { Events { ops: [], text: std.bytes.Bytes.new() } }
+
+pub fn Events.clear(mut e: Events) {
+    e.ops.clear()
+    e.text.clear()
+}
+
+pub fn Events.play(mut e: Events, file: u64, pitch: f32, volume_db: f32) {
+    e.ops.push(EV_PLAY)
+    e.ops.push(file.to_f32())
+    e.ops.push(std.f32.max(pitch, 0.05))
+    e.ops.push(volume_db)
+}
+
+priv fn put_event_text(mut e: Events, s: str) {
+    e.ops.push(e.text.len().to_f32())
+    e.ops.push(s.len().to_f32())
+    e.text.push_str(s)
+}
+
+pub fn Events.save(mut e: Events, text: str) {
+    e.ops.push(EV_SAVE)
+    put_event_text(mut e, text)
+}
+
+pub fn Events.share(mut e: Events, message: str, url: str) {
+    e.ops.push(EV_SHARE)
+    put_event_text(mut e, message)
+    put_event_text(mut e, url)
+}
+
+/// Tells the page a game is underway, so its update banner waits.
+pub fn Events.run_active(mut e: Events, active: bool) {
+    e.ops.push(EV_RUN_ACTIVE)
+    e.ops.push(if active { 1.0 } else { 0.0 })
+}
+
+/// "Play again": the host reloads if an update waits, and otherwise calls `game_restart`.
+pub fn Events.again(mut e: Events) { e.ops.push(EV_AGAIN) }

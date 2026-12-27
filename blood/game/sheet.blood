@@ -1,0 +1,214 @@
+namespace game
+
+/// The perks sheet's motion: sliding in and out, following a finger, and deciding whether letting
+/// go dismisses it. `offset` is how far below its resting place the sheet is.
+pub struct Sheet {
+    pub motion: Motion
+    pub finger: Finger
+    /// (y, seconds) of the drag so far, no older than the flick window.
+    samples: Vec<(f32, f64)>
+}
+
+@derive(Copy)
+pub enum Motion {
+    Hidden
+    Opening { at: f64 }
+    /// Reopened while it was leaving.
+    Returning { at: f64, from: f32, alpha: f32 }
+    Held { offset: f32 }
+    Settling { at: f64, from: f32 }
+    Leaving { at: f64, len: f64, from: f32, to: f32, alpha: f32, flick: bool }
+}
+
+@derive(Copy)
+pub enum Finger { Up, Down { x: f32, y: f32 }, Dragging { y: f32, base: f32 } }
+
+pub const DRAG_THRESHOLD: f32 = 10.0
+pub const CLOSE_FRACTION: f32 = 0.25
+/// Pixels per second downward that dismiss the sheet however short the drag.
+pub const FLICK_SPEED: f32 = 900.0
+pub const RUBBER: f32 = 0.3
+pub const RUBBER_MAX: f32 = 48.0
+/// Seconds of movement a flick is judged by.
+pub const FLICK_WINDOW: f64 = 0.1
+
+pub fn Sheet.new() -> Sheet { Sheet { motion: .Hidden, finger: .Up, samples: [] } }
+
+pub fn Sheet.visible(s: Sheet) -> bool { !(s.motion is .Hidden) }
+
+pub fn Sheet.closing(s: Sheet) -> bool { s.motion is .Leaving { .. } }
+
+pub fn Sheet.offset(s: Sheet, now: f64) -> f32 {
+    match s.motion {
+        .Hidden => 0.0,
+        .Opening(at) => lerp(200.0, 0.0, back_out(progress(now, at, 0.35))),
+        .Returning { at, from, .. } => lerp(from, 0.0, cubic_out(progress(now, at, 0.3))),
+        .Held(offset) => offset,
+        .Settling { at, from } => lerp(from, 0.0, cubic_out(progress(now, at, 0.22))),
+        .Leaving { at, len, from, to, flick, .. } => {
+            let t = progress(now, at, len)
+            lerp(from, to, if flick { cubic_out(t) } else { cubic_in(t) })
+        }
+    }
+}
+
+/// Opacity of the sheet and everything on it.
+pub fn Sheet.alpha(s: Sheet, now: f64) -> f32 {
+    match s.motion {
+        .Opening(at) => progress(now, at, 0.2),
+        .Returning { at, alpha, .. } => lerp(alpha, 1.0, progress(now, at, 0.2)),
+        .Leaving { alpha, .. } => alpha,
+        _ => 1.0,
+    }
+}
+
+/// Opacity of the shade behind a sheet `h` tall, before `alpha`.
+pub fn Sheet.shade(s: Sheet, now: f64, h: f32) -> f32 {
+    match s.motion {
+        .Leaving { at, len, from, .. } => lerp(dragged_shade(from, h), 0.0, progress(now, at, len)),
+        .Held(offset) => dragged_shade(offset, h),
+        .Settling { at, from } => lerp(dragged_shade(from, h), 1.0, progress(now, at, 0.22)),
+        _ => 1.0,
+    }
+}
+
+priv fn dragged_shade(offset: f32, h: f32) -> f32 { 1.0 - std.f32.clamp(offset / h, 0.0, 1.0) * 0.8 }
+
+pub fn Sheet.open(mut s: Sheet, now: f64) {
+    s.finger = .Up
+    if s.closing() {
+        s.motion = .Returning { at: now, from: s.offset(now), alpha: s.alpha(now) }
+    } else if !s.visible() {
+        s.motion = .Opening(now)
+    }
+}
+
+/// Sends the sheet away over `travel` px; `speed` above 0 carries a flick's momentum.
+pub fn Sheet.leave(mut s: Sheet, now: f64, travel: f32, speed: f32) {
+    if !s.visible() || s.closing() { return }
+    let from = s.offset(now)
+    let flick = speed > 0.0
+    let len: f64 = if flick {
+        std.f32.clamp(std.f32.max(travel - from, 0.0) / speed, 0.12, 0.26).to_f64()
+    } else {
+        0.26
+    }
+    s.motion = .Leaving { at: now, len, from, to: travel, alpha: s.alpha(now), flick }
+    s.finger = .Up
+}
+
+/// Drops finished motions.
+pub fn Sheet.settle(mut s: Sheet, now: f64) {
+    if s.motion is .Leaving { at, len, .. } && now - at >= len { s.motion = .Hidden }
+}
+
+pub fn Sheet.grab(mut s: Sheet, x: f32, y: f32, t: f64) {
+    s.finger = .Down { x, y }
+    s.samples.clear()
+    s.samples.push((y, t))
+}
+
+/// Follows the finger. True once the press has become a drag, which can no longer tap a button.
+pub fn Sheet.drag(mut s: Sheet, x: f32, y: f32, t: f64, now: f64) -> bool {
+    if s.finger is .Down { x: x0, y: y0 } {
+        let dx = std.f32.abs(x - x0)
+        let dy = std.f32.abs(y - y0)
+        if std.f32.hypot(dx, dy) < DRAG_THRESHOLD { return false }
+        if dx > dy {
+            s.finger = .Up
+            return false
+        }
+        s.finger = .Dragging { y, base: s.offset(now) }
+    }
+    let .Dragging { y: start, base } = s.finger else { return false }
+    s.samples.push((y, t))
+    let stale: u64 = 0
+    while s.samples.len() - stale > 2 && t - s.samples[stale].1 > FLICK_WINDOW { stale += 1 }
+    if stale > 0 {
+        let kept: Vec<(f32, f64)> = []
+        for i in stale..s.samples.len() { kept.push(s.samples[i]) }
+        s.samples = move kept
+    }
+    let off = base + y - start
+    s.motion = .Held(if off < 0.0 { std.f32.max(off * RUBBER, -RUBBER_MAX) } else { off })
+    true
+}
+
+/// Lets go at `y`: a flick or a long enough pull dismisses, anything less springs back.
+pub fn Sheet.release(mut s: Sheet, y: f32, t: f64, now: f64, travel: f32, h: f32) {
+    let dragging = s.finger is .Dragging { .. }
+    s.finger = .Up
+    if !dragging { return }
+    let speed: f32 = 0.0
+    for p in s.samples {
+        if t - p.1 <= FLICK_WINDOW {
+            speed = (y - p.0) / std.f64.max(t - p.1, 0.016).to_f32()
+            break
+        }
+    }
+    if s.offset(now) > h * CLOSE_FRACTION || speed > FLICK_SPEED {
+        s.leave(now, travel, speed)
+    } else {
+        s.motion = .Settling { at: now, from: s.offset(now) }
+    }
+}
+
+/// The drag was interrupted.
+pub fn Sheet.let_go(mut s: Sheet, now: f64) {
+    if s.finger is .Dragging { .. } { s.motion = .Settling { at: now, from: s.offset(now) } }
+    s.finger = .Up
+}
+
+// ---------- layout ----------
+
+pub const SHEET_LEAD: str = "Spend coins for a little help when the jar gets crowded."
+
+pub fn Perk.about(p: Perk) -> str {
+    match p {
+        .Pop => "Tap Pop, then tap any dessert to remove it from the jar.",
+        .Sweep => "Clears every dessert of the smallest kind in the jar, all at once.",
+        .Upgrade => "Tap Upgrade, then tap a dessert to turn it into the next one up. It can't be used on a wedding cake, and a dessert made this way doesn't pay coins.",
+    }
+}
+
+/// One perk's card: its rectangle and wrapped description.
+pub struct PerkRow { pub perk: Perk, pub rect: Rect, pub lines: Vec<str> }
+
+/// Where things are on the sheet. `top` is its resting place in the window; everything else is
+/// measured from the sheet's own top.
+pub struct SheetLayout {
+    pub top: f32
+    pub h: f32
+    pub lead: Vec<str>
+    pub earn: Rect
+    pub rows: Vec<PerkRow>
+    pub ok: Rect
+}
+
+/// Height of `n` wrapped lines, which sit 3 px apart.
+pub fn lines_height(font: Font, size: f32, n: u64) -> f32 {
+    n.to_f32() * (line_height(font, size) + 3.0) - 3.0
+}
+
+pub fn Game.sheet_layout(g: Game) -> SheetLayout {
+    let w = g.view.w
+    let lead = g.metrics.wrap(.W500, 24.0, SHEET_LEAD, w - 72.0)
+    let y = 121.0 + lines_height(.W500, 24.0, lead.len()) + 10.0
+    let earn = Rect { x: 36.0, y, w: w - 72.0, h: 231.0 }
+    y += 241.0
+    let rows: Vec<PerkRow> = []
+    for perk in PERKS {
+        let lines = g.metrics.wrap(.W500, 22.0, perk.about(), w - 216.0)
+        let h = std.f32.max(98.0, 35.0 + lines_height(.W500, 22.0, lines.len())) + 30.0
+        rows.push(PerkRow { perk, rect: Rect { x: 36.0, y, w: w - 72.0, h }, lines: move lines })
+        y += h + 10.0
+    }
+    y += 16.0
+    let ok_w = std.f32.ceil(g.metrics.width(.W700, 32.0, "Got it") + PILL_PAD)
+    let ok = Rect { x: std.f32.floor((w - ok_w) / 2.0), y, w: ok_w, h: 74.0 }
+    let h = y + 114.0
+    SheetLayout { top: g.view.h - h, h, lead: move lead, earn, rows: move rows, ok }
+}
+
+/// How far the sheet slides to be out of sight.
+pub fn Game.sheet_travel(g: Game) -> f32 { g.sheet_layout().h + 24.0 }

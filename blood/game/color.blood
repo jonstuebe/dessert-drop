@@ -1,0 +1,56 @@
+namespace game
+
+@derive(Copy)
+pub struct Color { pub r: f32, pub g: f32, pub b: f32, pub a: f32 }
+
+pub fn hex(rgb: u32) -> Color {
+    Color {
+        r: (rgb >> 16 & 255).to_f32() / 255.0,
+        g: (rgb >> 8 & 255).to_f32() / 255.0,
+        b: (rgb & 255).to_f32() / 255.0,
+        a: 1.0,
+    }
+}
+
+pub fn rgba(r: f32, g: f32, b: f32, a: f32) -> Color { Color { r, g, b, a } }
+
+pub fn white(a: f32) -> Color { Color { r: 1.0, g: 1.0, b: 1.0, a } }
+
+pub fn Color.fade(c: Color, a: f32) -> Color { Color { a: c.a * a, ..c } }
+
+pub fn Color.lightened(c: Color, k: f32) -> Color {
+    Color { r: lerp(c.r, 1.0, k), g: lerp(c.g, 1.0, k), b: lerp(c.b, 1.0, k), a: c.a }
+}
+
+pub fn Color.darkened(c: Color, k: f32) -> Color {
+    Color { r: c.r * (1.0 - k), g: c.g * (1.0 - k), b: c.b * (1.0 - k), a: c.a }
+}
+
+pub fn Color.mix(c: Color, d: Color, k: f32) -> Color {
+    Color { r: lerp(c.r, d.r, k), g: lerp(c.g, d.g, k), b: lerp(c.b, d.b, k), a: lerp(c.a, d.a, k) }
+}
+
+/// The colour without its alpha as 0xRRGGBB, which an f32 holds exactly.
+pub fn Color.packed(c: Color) -> f32 {
+    let r = (std.f32.clamp(c.r, 0.0, 1.0) * 255.0 + 0.5).to_u32()
+    let g = (std.f32.clamp(c.g, 0.0, 1.0) * 255.0 + 0.5).to_u32()
+    let b = (std.f32.clamp(c.b, 0.0, 1.0) * 255.0 + 0.5).to_u32()
+    (r << 16 | g << 8 | b).to_f32()
+}
+
+// The patisserie: chocolate lettering on cream, raspberry, brass and bottle green. Text colours keep
+// at least 4.5 to 1 against the surfaces they are used on (`hud_tests` checks that).
+pub fn ink() -> Color { hex(0x54251A) }
+pub fn muted() -> Color { hex(0x80503A) }
+pub fn accent() -> Color { hex(0xCB1F57) }
+pub fn accent_dark() -> Color { hex(0x8C1040) }
+pub fn surface() -> Color { hex(0xFFF8EC) }
+/// Insets, chips and quiet buttons on a plate.
+pub fn line_color() -> Color { hex(0xF3E4CC) }
+pub fn edge() -> Color { hex(0xDFC79F) }
+pub fn brass() -> Color { hex(0xCBA358) }
+pub fn gold_ink() -> Color { hex(0x875500) }
+pub fn green() -> Color { hex(0x245540) }
+/// The dark lacquer of the coin pill.
+pub fn lacquer() -> Color { hex(0x122A23) }
+pub fn cream() -> Color { hex(0xFFF3DC) }

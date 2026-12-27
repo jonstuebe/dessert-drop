@@ -1,0 +1,120 @@
+namespace game
+
+// The wasm surface web/host.js talks to. A game is an opaque handle; text goes in as UTF-8 bytes,
+// and drawing and events come out as copies in buffers the host owns.
+
+/// Starts a game. `save` is the stored save, empty for a new player.
+@export("game_new") pub fn game_new(seed: u32, save: [u8]) -> u64 {
+    std.hot.box_new<Game>(Game.new(seed.to_u64(), Save.parse(std.text.from_utf8_lossy(save))))
+}
+
+@export("game_restart") pub fn game_restart(h: u64) {
+    std.hot.with_box_mut<Game, ()>(h) { mut g: Game => g.restart() }
+}
+
+/// Offers the old Godot save. True if it was one.
+@export("game_import") pub fn game_import(h: u64, save: [u8]) -> u32 {
+    std.hot.with_box_mut<Game, u32>(h) { mut g: Game =>
+        if g.import_save(std.text.from_utf8_lossy(save)) { 1 } else { 0 }
+    }
+}
+
+/// Whether this text is a save at all.
+@export("game_can_read") pub fn game_can_read(save: [u8]) -> u32 {
+    if Save.parse(std.text.from_utf8_lossy(save)) is .Some(_) { 1 } else { 0 }
+}
+
+/// Another tab stored this save.
+@export("game_sync") pub fn game_sync(h: u64, save: [u8]) {
+    std.hot.with_box_mut<Game, ()>(h) { mut g: Game => g.sync_save(std.text.from_utf8_lossy(save)) }
+}
+
+/// Character widths: see `Metrics`.
+@export("game_metrics") pub fn game_metrics(h: u64, widths: [f32]) {
+    std.hot.with_box_mut<Game, ()>(h) { mut g: Game =>
+        g.metrics.widths.clear()
+        for w in widths { g.metrics.widths.push(w) }
+    }
+}
+
+/// The window's size in CSS pixels.
+@export("game_resize") pub fn game_resize(h: u64, w: f32, height: f32) {
+    std.hot.with_box_mut<Game, ()>(h) { mut g: Game => g.view = View.of(w, height) }
+}
+
+@export("game_frame") pub fn game_frame(h: u64, dt: f64) {
+    std.hot.with_box_mut<Game, ()>(h) { mut g: Game =>
+        g.frame(dt)
+        g.draw()
+    }
+}
+
+pub const POINTER_DOWN: u32 = 0
+pub const POINTER_MOVE: u32 = 1
+pub const POINTER_UP: u32 = 2
+pub const POINTER_CANCEL: u32 = 3
+
+/// One pointer event at (x, y) CSS pixels, `t` seconds into the page's life.
+@export("game_pointer") pub fn game_pointer(h: u64, kind: u32, x: f32, y: f32, t: f64, mouse: u32) {
+    std.hot.with_box_mut<Game, ()>(h) { mut g: Game =>
+        match kind {
+            POINTER_DOWN => g.pointer_down(x, y, t),
+            POINTER_MOVE => g.pointer_move(x, y, t, mouse != 0),
+            POINTER_UP => g.pointer_up(x, y, t),
+            _ => g.pointer_cancel(),
+        }
+    }
+}
+
+@export("game_escape") pub fn game_escape(h: u64) {
+    std.hot.with_box_mut<Game, ()>(h) { mut g: Game => g.escape() }
+}
+
+/// The message went to the clipboard rather than a share sheet.
+@export("game_copied") pub fn game_copied(h: u64) {
+    std.hot.with_box_mut<Game, ()>(h) { mut g: Game => g.hud.copied_at = g.ui_now }
+}
+
+/// How much `game_read` would copy: the number of f32s, and the bytes of text beside them.
+@export("game_ops_len") pub fn game_ops_len(h: u64, events: u32) -> u32 {
+    std.hot.with_box<Game, u32>(h) { g: Game =>
+        if events != 0 { g.events.ops.len().to_u32() } else { g.canvas.ops.len().to_u32() }
+    }
+}
+
+@export("game_text_len") pub fn game_text_len(h: u64, events: u32) -> u32 {
+    std.hot.with_box<Game, u32>(h) { g: Game =>
+        if events != 0 { g.events.text.len().to_u32() } else { g.canvas.text.len().to_u32() }
+    }
+}
+
+/// Copies the draw commands, or the events, which it also clears.
+@export("game_read") pub fn game_read(h: u64, events: u32, mut ops: [f32], mut text: [u8]) {
+    let g = std.hot.box_take<Game>(h)
+    if events != 0 {
+        copy_out(g.events.ops, g.events.text, mut ops, mut text)
+        g.events.clear()
+    } else {
+        copy_out(g.canvas.ops, g.canvas.text, mut ops, mut text)
+    }
+    std.hot.box_put<Game>(h, move g)
+}
+
+priv fn copy_out(from: Vec<f32>, words: std.bytes.Bytes, mut ops: [f32], mut text: [u8]) {
+    for i in 0..std.num.min(from.len(), ops.len()) { ops[i] = from[i] }
+    let bytes = words.view_of()
+    for i in 0..std.num.min(bytes.len(), text.len()) { text[i] = bytes[i] }
+}
+
+/// The host's shopping list, one name per line: pictures as "art/NAME W H MOST" in id order, then
+/// sounds as "sfx/NAME" in the order `EV_PLAY` numbers them. Returns its length in bytes.
+@export("game_assets") pub fn game_assets(mut out: [u8]) -> u32 {
+    let list: str = ""
+    for i in 0..ART_COUNT {
+        let a = art(i)
+        list.push("art/${a.file} ${a.w} ${a.h} ${a.most}\n")
+    }
+    for s in SOUND_FILES { list.push("sfx/$s\n") }
+    for i in 0..std.num.min(list.len(), out.len()) { out[i] = list.byte(i) }
+    list.len().to_u32()
+}

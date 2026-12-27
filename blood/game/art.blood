@@ -1,0 +1,91 @@
+namespace game
+
+/// One picture: a file in assets/art, without its extension, and the size of the box it is drawn in, in its own units.
+/// `most` is the widest the game shows it, in game pixels: web/host.js keeps it at that size.
+pub struct Art { pub file: str, pub w: f32, pub h: f32, pub most: f32 }
+
+/// Every picture the game draws. This is the only place that names art files. Which of them are
+/// sheets of lit frames, and how those are laid out, is in assets/art/manifest.json; the ones it
+/// does not list are SVGs.
+pub fn art(id: u32) -> Art {
+    match id {
+        0 => dessert("d0_sprinkle", 98.459, 52.832, 0),
+        1 => dessert("d1_chip", 66.919, 68.313, 1),
+        2 => dessert("d2_cookie", 67.511, 68.566, 2),
+        3 => dessert("d3_macaron", 69.111, 51.834, 3),
+        4 => dessert("d4_cupcake", 55.784, 75.653, 4),
+        5 => dessert("d5_donut", 64.516, 64.516, 5),
+        6 => dessert("d6_pie", 64.641, 64.641, 6),
+        7 => dessert("d7_cake", 67.335, 55.59, 7),
+        8 => dessert("d8_wedding", 52.297, 67.837, 8),
+        9 => plain_art("bg_wall", 720.0, 1400.0),
+        10 => plain_art("counter", 720.0, 420.0),
+        11 => plain_art("logo", 312.0, 200.0),
+        12 => plain_art("shelf", 720.0, 300.0),
+        13 => plain_art("jar_back", 680.0, 950.0),
+        14 => plain_art("jar_front", 680.0, 950.0),
+        15 => Art { file: "plate", w: 120.0, h: 120.0, most: 256.0 },
+        16 => plain_art("coin", 48.0, 48.0),
+        17 => plain_art("perk_pop", 104.0, 104.0),
+        18 => plain_art("perk_sweep", 104.0, 104.0),
+        19 => plain_art("perk_upgrade", 104.0, 104.0),
+        20 => plain_art("icing", 540.0, 150.0),
+        21 => Art { file: "rays", w: 200.0, h: 200.0, most: 330.0 },
+        22 => plain_art("fx_puff", 64.0, 64.0),
+        23 => plain_art("fx_sprinkle", 28.0, 32.0),
+        24 => plain_art("fx_star", 40.0, 40.0),
+        25 => plain_art("fx_crumb", 28.0, 32.0),
+        26 => plain_art("fx_shard", 28.0, 32.0),
+        27 => plain_art("fx_drop", 28.0, 32.0),
+        28 => plain_art("fx_petal", 28.0, 32.0),
+        29 => plain_art("score_card", 132.0, 96.0),
+        30 => plain_art("coin_pill", 128.0, 64.0),
+        31 => plain_art("help", 52.0, 52.0),
+        _ => plain_art("ui_share", 40.0, 48.0),
+    }
+}
+
+priv fn plain_art(file: str, w: f32, h: f32) -> Art { Art { file: file.clone(), w, h, most: w } }
+
+/// Drawn at jar size, and up to 150 px a side on the game-over card.
+priv fn dessert(name: str, w: f32, h: f32, tier: u64) -> Art {
+    let jar = w * physics.tier_radius(tier) / ART_R
+    Art { file: name.clone(), w, h, most: std.f32.max(jar, std.f32.min(150.0, 150.0 * w / h)) }
+}
+
+pub const ART_COUNT: u32 = 33
+
+pub const BG_WALL: u32 = 9
+pub const COUNTER: u32 = 10
+pub const LOGO: u32 = 11
+pub const SHELF: u32 = 12
+pub const JAR_BACK: u32 = 13
+pub const JAR_FRONT: u32 = 14
+pub const PLATE: u32 = 15
+pub const COIN: u32 = 16
+/// The perk buttons follow each other in `Perk` order.
+pub const PERK_ICONS: u32 = 17
+pub const ICING: u32 = 20
+pub const RAYS: u32 = 21
+pub const FX_PUFF: u32 = 22
+pub const FX_SPRINKLE: u32 = 23
+pub const FX_STAR: u32 = 24
+pub const FX_CRUMB: u32 = 25
+pub const FX_SHARD: u32 = 26
+pub const FX_DROP: u32 = 27
+pub const FX_PETAL: u32 = 28
+pub const SCORE_CARD: u32 = 29
+pub const COIN_PILL: u32 = 30
+pub const HELP: u32 = 31
+pub const UI_SHARE: u32 = 32
+
+// Where the scenery's top left corners go on the stage.
+pub const WALL_TOP: f32 = -160.0
+/// How far up the wall's tiles fall on themselves again: 14 rows.
+pub const WALL_REPEAT: f32 = 924.0
+pub const SHELF_TOP: f32 = 200.0
+pub const COUNTER_TOP: f32 = 1200.0
+pub const JAR_X: f32 = 20.0
+pub const JAR_Y: f32 = 390.0
+pub const LOGO_X: f32 = 6.0
+pub const LOGO_Y: f32 = 8.0

@@ -1,0 +1,38 @@
+namespace game
+
+/// Godot's tween curves, all from 0 to 1 over t in [0, 1].
+pub fn cubic_out(t: f32) -> f32 {
+    let u = 1.0 - t
+    1.0 - u * u * u
+}
+
+pub fn cubic_in(t: f32) -> f32 { t * t * t }
+
+pub fn quad_out(t: f32) -> f32 { 1.0 - (1.0 - t) * (1.0 - t) }
+
+pub fn sine_in_out(t: f32) -> f32 { 0.5 - 0.5 * std.f32.cos(std.f32.PI * t) }
+
+pub fn back_out(t: f32) -> f32 {
+    let s: f32 = 1.70158
+    let u = t - 1.0
+    u * u * ((s + 1.0) * u + s) + 1.0
+}
+
+pub fn elastic_out(t: f32) -> f32 {
+    if t <= 0.0 { return 0.0 }
+    if t >= 1.0 { return 1.0 }
+    let p: f32 = 0.3
+    std.f32.exp2(-10.0 * t) * std.f32.sin((t - p / 4.0) * std.f32.TAU / p) + 1.0
+}
+
+/// How far through `[start, start + len]` the time `now` is, held at 0 and 1 outside it.
+pub fn progress(now: f64, start: f64, len: f64) -> f32 {
+    std.f64.clamp((now - start) / len, 0.0, 1.0).to_f32()
+}
+
+pub fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Moves `a` towards `b` by at most `step`.
+pub fn approach(a: f32, b: f32, step: f32) -> f32 {
+    if a < b { std.f32.min(a + step, b) } else { std.f32.max(a - step, b) }
+}

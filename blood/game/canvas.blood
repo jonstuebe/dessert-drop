@@ -1,0 +1,276 @@
+namespace game
+
+/// The frame's draw commands: a flat list of f32s, each command an opcode and its arguments, with
+/// text beside it. web/host.js runs them; the two must agree on every opcode and argument order.
+pub struct Canvas { pub ops: Vec<f32>, pub text: std.bytes.Bytes }
+
+pub const OP_VIEW: f32 = 1.0
+pub const OP_SPRITE: f32 = 2.0
+pub const OP_CIRCLE: f32 = 3.0
+pub const OP_ARC: f32 = 4.0
+pub const OP_LINE: f32 = 5.0
+pub const OP_RECT: f32 = 6.0
+pub const OP_CARD: f32 = 7.0
+pub const OP_TEXT: f32 = 8.0
+pub const OP_GRADIENT_TEXT: f32 = 9.0
+pub const OP_PUSH: f32 = 10.0
+pub const OP_POP: f32 = 11.0
+pub const OP_VIGNETTE: f32 = 12.0
+pub const OP_STRIP: f32 = 13.0
+pub const OP_PLATE: f32 = 14.0
+pub const OP_STILL: f32 = 15.0
+
+pub fn Canvas.new() -> Canvas { Canvas { ops: [], text: std.bytes.Bytes.new() } }
+
+pub fn Canvas.clear(mut c: Canvas) {
+    c.ops.clear()
+    c.text.clear()
+}
+
+priv fn put_color(mut c: Canvas, col: Color) {
+    c.ops.push(col.packed())
+    c.ops.push(std.f32.clamp(col.a, 0.0, 1.0))
+}
+
+priv fn put4(mut c: Canvas, a: f32, b: f32, d: f32, e: f32) {
+    c.ops.push(a)
+    c.ops.push(b)
+    c.ops.push(d)
+    c.ops.push(e)
+}
+
+/// Starts the scenery: the first things drawn, covering the whole window. The host keeps a picture
+/// of it for as long as its commands stay the same. Returns what `end_scenery` needs.
+pub fn Canvas.begin_scenery(mut c: Canvas) -> u64 {
+    c.ops.push(OP_STILL)
+    c.ops.push(0.0)
+    c.ops.len()
+}
+
+pub fn Canvas.end_scenery(mut c: Canvas, start: u64) { c.ops[start - 1] = (c.ops.len() - start).to_f32() }
+
+/// Sizes that follow are in game units; the host multiplies them by `scale` CSS pixels.
+pub fn Canvas.view_scale(mut c: Canvas, scale: f32) {
+    c.ops.push(OP_VIEW)
+    c.ops.push(scale)
+}
+
+/// A picture centred on (x, y). The host rasterises it for `w` by `h`, then applies `rot`, `sx`, `sy`.
+@derive(Copy)
+pub struct Sprite {
+    pub art: u32
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub rot: f32 = 0.0
+    pub sx: f32 = 1.0
+    pub sy: f32 = 1.0
+    pub tint: Color
+    pub mix: Mix = .Over
+}
+
+/// How a picture goes onto what is below it. `Grey` takes its colours out first.
+@derive(Copy, Eq)
+pub enum Mix { Over, Add, Grey }
+
+pub fn Canvas.sprite(mut c: Canvas, s: Sprite) {
+    if s.tint.a <= 0.002 || s.sx == 0.0 || s.sy == 0.0 { return }
+    c.ops.push(OP_SPRITE)
+    c.ops.push(s.art.to_f32())
+    put4(mut c, s.x, s.y, s.w, s.h)
+    c.ops.push(s.rot)
+    c.ops.push(s.sx)
+    c.ops.push(s.sy)
+    put_color(mut c, s.tint)
+    c.ops.push(match s.mix { .Over => 0.0, .Add => 1.0, .Grey => 2.0 })
+}
+
+/// A picture with its top left corner at (x, y), at its own size times `k`.
+pub fn Canvas.image(mut c: Canvas, id: u32, x: f32, y: f32, k: f32) {
+    let a = art(id)
+    c.sprite(Sprite { art: id, x: x + a.w * k / 2.0, y: y + a.h * k / 2.0, w: a.w * k, h: a.h * k, tint: white(1.0) })
+}
+
+/// A picture `w` by `h` repeated sideways across the whole window; one copy has its corner at (x, y).
+pub fn Canvas.strip(mut c: Canvas, id: u32, x: f32, y: f32, w: f32, h: f32) {
+    c.ops.push(OP_STRIP)
+    c.ops.push(id.to_f32())
+    put4(mut c, x, y, w, h)
+}
+
+/// A picture stretched to fill `r` whose rim keeps its shape: the manifest's "slice" says how wide.
+pub fn Canvas.plate(mut c: Canvas, id: u32, r: Rect) {
+    c.ops.push(OP_PLATE)
+    c.ops.push(id.to_f32())
+    put4(mut c, r.x, r.y, r.w, r.h)
+}
+
+/// A picture scaled to fit a `w` by `h` box centred on (x, y).
+pub fn fitted(id: u32, x: f32, y: f32, w: f32, h: f32) -> Sprite {
+    let a = art(id)
+    let k = std.f32.min(w / a.w, h / a.h)
+    Sprite { art: id, x, y, w: a.w * k, h: a.h * k, tint: white(1.0) }
+}
+
+pub fn Canvas.circle(mut c: Canvas, x: f32, y: f32, r: f32, col: Color) {
+    c.ops.push(OP_CIRCLE)
+    c.ops.push(x)
+    c.ops.push(y)
+    c.ops.push(r)
+    put_color(mut c, col)
+}
+
+/// A full ring; `width` is centred on `r`.
+pub fn Canvas.ring(mut c: Canvas, x: f32, y: f32, r: f32, width: f32, col: Color) {
+    c.ops.push(OP_ARC)
+    put4(mut c, x, y, r, width)
+    put_color(mut c, col)
+}
+
+pub fn Canvas.line(mut c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, col: Color) {
+    c.ops.push(OP_LINE)
+    put4(mut c, x0, y0, x1, y1)
+    c.ops.push(width)
+    put_color(mut c, col)
+}
+
+@derive(Copy)
+pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+pub fn Rect.has(r: Rect, x: f32, y: f32) -> bool { x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h }
+
+/// The rectangle with `x` more on both sides and `y` more above and below.
+pub fn Rect.grown(r: Rect, x: f32, y: f32) -> Rect { Rect { x: r.x - x, y: r.y - y, w: r.w + 2.0 * x, h: r.h + 2.0 * y } }
+
+pub fn Rect.cx(r: Rect) -> f32 { r.x + r.w / 2.0 }
+
+pub fn Rect.cy(r: Rect) -> f32 { r.y + r.h / 2.0 }
+
+pub fn Canvas.fill(mut c: Canvas, r: Rect, col: Color) {
+    c.ops.push(OP_RECT)
+    put4(mut c, r.x, r.y, r.w, r.h)
+    put_color(mut c, col)
+}
+
+/// A rounded panel: edge lines inside the rectangle, soft shadow outside, down and to the right.
+@derive(Copy)
+pub struct Card {
+    pub bg: Color
+    pub border: Color
+    /// Radius of the top corners, then of the bottom ones; the host caps them at a full pill.
+    pub radius: f32
+    pub radius_bottom: f32
+    pub side: f32 = 0.0
+    pub top: f32 = 0.0
+    pub bottom: f32 = 0.0
+    /// Alpha of the shadow; 0 for none.
+    pub shadow: f32 = 0.0
+    /// The edge is polished brass and `border` is not used.
+    pub brass: bool = false
+}
+
+/// A cream plate in a brass rim.
+pub fn plaque(radius: f32, rim: f32) -> Card {
+    Card { bg: surface(), border: brass(), radius, radius_bottom: radius, side: rim, top: rim, bottom: rim, shadow: 0.35, brass: true }
+}
+
+/// A flat inset on a plate.
+pub fn inset(bg: Color, radius: f32) -> Card {
+    Card { bg, border: edge(), radius, radius_bottom: radius, side: 2.0, top: 2.0, bottom: 2.0 }
+}
+
+pub fn Canvas.panel(mut c: Canvas, r: Rect, s: Card) {
+    c.ops.push(OP_CARD)
+    put4(mut c, r.x, r.y, r.w, r.h)
+    put4(mut c, s.radius, s.radius_bottom, s.side, s.top)
+    c.ops.push(s.bottom)
+    put_color(mut c, s.bg)
+    put_color(mut c, s.border)
+    c.ops.push(s.shadow)
+    c.ops.push(if s.brass { 1.0 } else { 0.0 })
+}
+
+@derive(Copy, Eq)
+pub enum Font { W500, W600, W650, W700, Title }
+
+pub fn Font.index(f: Font) -> u64 {
+    match f {
+        .W500 => 0,
+        .W600 => 1,
+        .W650 => 2,
+        .W700 => 3,
+        .Title => 4,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Align { Left, Center, Right }
+
+@derive(Copy)
+pub struct TextStyle {
+    pub font: Font
+    pub size: f32
+    pub color: Color
+    pub align: Align = .Left
+    /// Godot outline size; each side grows by a quarter of it.
+    pub outline: f32 = 0.0
+    pub outline_color: Color = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+    pub shadow_y: f32 = 0.0
+    pub shadow: Color = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+    pub shadow_outline: f32 = 0.0
+}
+
+priv fn put_text(mut c: Canvas, s: str) {
+    c.ops.push(c.text.len().to_f32())
+    c.ops.push(s.len().to_f32())
+    c.text.push_str(s)
+}
+
+/// One line of text; `y` is the top of its line box, as Godot places labels.
+pub fn Canvas.label(mut c: Canvas, s: str, x: f32, y: f32, st: TextStyle) {
+    if st.color.a <= 0.002 { return }
+    c.ops.push(OP_TEXT)
+    c.ops.push(st.font.index().to_f32())
+    c.ops.push(st.size)
+    c.ops.push(x)
+    c.ops.push(y + ascent(st.font, st.size))
+    c.ops.push(match st.align { .Left => 0.0, .Center => 1.0, .Right => 2.0 })
+    put_color(mut c, st.color)
+    c.ops.push(st.outline)
+    put_color(mut c, st.outline_color)
+    c.ops.push(st.shadow_y)
+    put_color(mut c, st.shadow)
+    c.ops.push(st.shadow_outline)
+    put_text(mut c, s)
+}
+
+/// Title text filled with a top-to-bottom fade between `y0` and `y1`, measured from `y`.
+pub fn Canvas.gradient_label(mut c: Canvas, s: str, x: f32, y: f32, size: f32, top: Color, bottom: Color, y0: f32, y1: f32) {
+    c.ops.push(OP_GRADIENT_TEXT)
+    c.ops.push(Font.Title.index().to_f32())
+    c.ops.push(size)
+    c.ops.push(x)
+    c.ops.push(y + ascent(.Title, size))
+    put_color(mut c, top)
+    put_color(mut c, bottom)
+    c.ops.push(y + y0)
+    c.ops.push(y + y1)
+    put_text(mut c, s)
+}
+
+/// Everything until `pop` is moved to (x, y), turned, scaled and faded.
+pub fn Canvas.push(mut c: Canvas, x: f32, y: f32, rot: f32, sx: f32, sy: f32, alpha: f32) {
+    c.ops.push(OP_PUSH)
+    put4(mut c, x, y, rot, sx)
+    c.ops.push(sy)
+    c.ops.push(alpha)
+}
+
+pub fn Canvas.pop(mut c: Canvas) { c.ops.push(OP_POP) }
+
+pub fn Canvas.vignette(mut c: Canvas, alpha: f32) {
+    if alpha <= 0.002 { return }
+    c.ops.push(OP_VIGNETTE)
+    c.ops.push(alpha)
+}

@@ -1,0 +1,461 @@
+namespace physics
+
+priv const DT: f32 = 0.008333334
+priv const FLOOR: f32 = 1264.0
+
+/// The game's jar: inside x 82..638, floor at 1264.
+priv fn jar() -> World {
+    let w = World.new(1750.0)
+    w.add_box(42.0, 732.0, 80.0, 1144.0, 0.25, 0.05)
+    w.add_box(678.0, 732.0, 80.0, 1144.0, 0.25, 0.05)
+    w.add_box(360.0, 1304.0, 756.0, 80.0, 0.25, 0.05)
+    w
+}
+
+priv fn run(mut w: World, steps: u64) { for _ in 0..steps { w.step(DT) } }
+
+priv fn state(w: World, id: BodyId) -> Body {
+    let .Some(b) = w.body(id) else { return Body { id, tier: 99, x: 0.0, y: 0.0, angle: 0.0, vx: 0.0, vy: 0.0, va: 0.0, asleep: false } }
+    b
+}
+
+/// 25 desserts dropped into the jar one after another, as a game goes, then left to rest.
+priv fn pile(mut w: World) {
+    let xs: [f32; 5] = [150.0, 420.0, 300.0, 560.0, 230.0]
+    let tiers: [u64; 7] = [2, 0, 4, 1, 3, 1, 2]
+    for i in 0..25 {
+        let d = dessert(tiers[i % 7], xs[i % 5], 340.0)
+        w.add_body(BodyDef { vx: 20.0, vy: 240.0, va: if i % 2 == 0 { 1.5 } else { -1.5 }, ..d })
+        run(mut w, 50)
+    }
+    run(mut w, 1200)
+}
+
+/// Deepest overlap between any two bodies, by the solver's own contact points.
+priv fn deepest(w: World) -> f32 {
+    let worst: f32 = 0.0
+    for i in 0..w.bodies.len() {
+        for j in i + 1..w.bodies.len() {
+            let a = w.bodies[i]
+            let b = w.bodies[j]
+            for h in 0..pieces(a.body.tier) {
+                for k in 0..pieces(b.body.tier) {
+                    let q = piece_of(b, k, b.body.x - a.body.x, b.body.y - a.body.y)
+                    let hits = collide(w.corners, piece_of(a, h, 0.0, 0.0), q, 0.0, 0.0)
+                    if hits.count > 0 {
+                        let dx = hits.first.ax - hits.first.bx
+                        let dy = hits.first.ay - hits.first.by
+                        worst = worst.max((dx * dx + dy * dy).sqrt())
+                    }
+                }
+            }
+        }
+    }
+    worst
+}
+
+test "a dropped cookie comes to rest on the floor and sleeps" {
+    let w = jar()
+    let id = w.add_body(BodyDef { vy: 240.0, ..dessert(2, 360.0, 340.0) })
+    run(mut w, 360)
+    let b = state(w, id)
+    let gap = FLOOR - (b.y + TIERS[2].circle)
+    assert b.asleep
+    assert gap <= 0.0 && gap > -0.5
+    assert (b.x - 360.0).abs() < 0.01
+}
+
+test "bounce adds both surfaces: a donut rebounds as high as in Godot" {
+    let w = jar()
+    let id = w.add_body(BodyDef { vy: 240.0, ..dessert(5, 360.0, 340.0) })
+    let hit = false
+    let top: f32 = 9999.0
+    for _ in 0..400 {
+        w.step(DT)
+        hit = hit || w.contact_count() > 0
+        if hit { top = top.min(state(w, id).y) }
+    }
+    let height = state(w, id).y - top
+    assert (height - 24.92).abs() < 0.5
+}
+
+test "friction is the smaller of the two surfaces" {
+    // a cake sliding on its base slows at friction x gravity: 0.25 (floor) beats its own 0.35
+    let speeds: [f32; 2] = [0.0, 0.0]
+    let own: [f32; 2] = [0.35, 0.05]
+    for i in 0..2 {
+        let w = World.new(1750.0)
+        w.add_box(0.0, 1304.0, 9000.0, 80.0, 0.25, 0.0)
+        let y = 1145.0
+        let id = w.add_body(BodyDef { friction: own[i], bounce: 0.0, linear_damp: -0.1, vx: 800.0, ..dessert(7, 0.0, y) })
+        run(mut w, 60)
+        speeds[i] = state(w, id).vx
+    }
+    assert (speeds[0] - (800.0 - 0.25 * 1750.0 * 0.5)).abs() < 25.0
+    assert (speeds[1] - (800.0 - 0.05 * 1750.0 * 0.5)).abs() < 25.0
+}
+
+test "round desserts roll instead of sliding" {
+    let w = jar()
+    let id = w.add_body(BodyDef { vx: 200.0, ..dessert(2, 160.0, 1207.0) })
+    run(mut w, 60)
+    let b = state(w, id)
+    assert b.vx > 50.0
+    assert (b.va * TIERS[2].circle - b.vx).abs() < 5.0
+}
+
+/// Drops cookies all along the top of a dessert held still at `degrees`, and counts those that stay.
+priv fn cookies_held(tier: u64, degrees: f32) -> u64 {
+    let angle = degrees * std.f32.PI / 180.0
+    let held: u64 = 0
+    for i in 0..15 {
+        let w = World.new(1750.0)
+        let base = w.add_body(BodyDef { angle, mass: 1.0e9, ..dessert(tier, 0.0, 0.0) })
+        let id = w.add_body(BodyDef { vy: 240.0, ..dessert(2, i.to_f32() * 20.0 - 140.0, -340.0) })
+        let steps: u64 = 0
+        while steps < 1200 && state(w, id).y < 300.0 {
+            w.step(DT)
+            w.set_position(base, 0.0, 0.0)
+            w.set_velocity(base, 0.0, 0.0)
+            steps += 1
+        }
+        if steps == 1200 { held += 1 }
+    }
+    held
+}
+
+test "a cookie rolls off a tilted dessert, whatever decorates it" {
+    for degrees in [10.0f32, 17.0] {
+        for tier in [1u64, 3, 4, 7, 8] {
+            assert cookies_held(tier, degrees) == 0
+            assert cookies_held(tier, -degrees) == 0
+        }
+    }
+}
+
+test "the tiers of a wedding cake are ledges still" {
+    assert cookies_held(8, 60.0) > 0
+}
+
+test "Godot's default damping is added to the body's own" {
+    let w = World.new(0.0)
+    let id = w.add_body(BodyDef { vx: 100.0, va: 10.0, ..dessert(2, 0.0, 0.0) })
+    run(mut w, 120)
+    let b = state(w, id)
+    // one second at 0.25 and 2.2 per second
+    assert (b.vx - 77.86).abs() < 0.05
+    assert (b.va - 1.085).abs() < 0.005
+}
+
+test "inertia is near what Godot computed for the first art of every tier" {
+    let godot: [f32; 9] = [438.604, 841.212, 1605.93, 1623.706, 1178.457, 4555.845, 7360.192, 7494.663, 7551.303]
+    for t in 0..9 { assert (TIERS[t].inertia / godot[t] - 1.0).abs() < 0.15 }
+}
+
+test "hull normals point outwards all the way round" {
+    let w = World.new(0.0)
+    for h in 0..HULL_STARTS.len() - 1 {
+        let hull = w.shape.view_of()[HULL_STARTS[h]..HULL_STARTS[h + 1]]
+        assert hull.len() >= 3
+        for c in hull {
+            for p in hull { assert (p.x - c.x) * c.nx + (p.y - c.y) * c.ny < 0.01 }
+        }
+    }
+}
+
+test "removing a dessert drops the sleeping ones it held up" {
+    let w = jar()
+    let low = w.add_body(dessert(0, 360.0, 1249.0))
+    let mid = w.add_body(dessert(0, 360.0, 1220.0))
+    let top = w.add_body(dessert(0, 360.0, 1191.0))
+    run(mut w, 1500)
+    let before = state(w, top).y
+    assert state(w, mid).asleep && state(w, top).asleep
+    assert w.remove_body(low)
+    run(mut w, 1500)
+    assert state(w, mid).y > FLOOR - 17.0
+    assert state(w, top).y > before + 25.0
+    assert state(w, top).asleep
+}
+
+test "moving a dessert away drops the sleeping one it held up" {
+    let w = jar()
+    let low = w.add_body(dessert(3, 200.0, 1210.0))
+    let top = w.add_body(dessert(3, 200.0, 1110.0))
+    run(mut w, 1500)
+    let before = state(w, top).y
+    assert state(w, top).asleep
+    assert w.set_position(low, 480.0, 1210.0)
+    run(mut w, 600)
+    assert state(w, top).y > before + 80.0
+}
+
+test "a hit wakes a sleeping dessert" {
+    let w = jar()
+    let low = w.add_body(dessert(2, 360.0, 1207.0))
+    run(mut w, 300)
+    assert state(w, low).asleep
+    w.add_body(BodyDef { vy: 900.0, ..dessert(2, 400.0, 900.0) })
+    let woke = false
+    for _ in 0..60 {
+        w.step(DT)
+        woke = woke || !state(w, low).asleep
+    }
+    assert woke
+    assert state(w, low).x < 355.0
+}
+
+test "setters and wake act on a sleeping dessert" {
+    let w = jar()
+    let id = w.add_body(dessert(2, 360.0, 1207.0))
+    run(mut w, 300)
+    assert state(w, id).asleep
+    assert w.wake(id) && !state(w, id).asleep
+    run(mut w, 300)
+    assert state(w, id).asleep
+    assert w.set_velocity(id, 0.0, -600.0)
+    run(mut w, 20)
+    assert state(w, id).y < 1150.0
+    run(mut w, 600)
+    assert w.set_angular_velocity(id, 9.0)
+    run(mut w, 60)
+    assert state(w, id).x > 365.0
+    assert w.set_angle(id, 0.5) && state(w, id).angle == 0.5
+    w.step(DT)
+    w.wake_all()
+    assert !state(w, id).asleep
+}
+
+test "nothing gets through the floor or walls, however fast" {
+    let speeds: [f32; 4] = [3000.0, 12000.0, 60000.0, 400000.0]
+    for v in speeds {
+        for t in 0..9 {
+            for dir in 0..3 {
+                let w = jar()
+                let vx = if dir == 0 { 0.0 } else if dir == 1 { v } else { -v }
+                let id = w.add_body(BodyDef { vx, vy: if dir == 0 { v } else { 100.0 }, ..dessert(t, 360.0, 900.0) })
+                for _ in 0..240 {
+                    w.step(DT)
+                    let b = state(w, id)
+                    // a wild rebound may leave through the open top, but never through a side
+                    if b.y < 200.0 { break }
+                    assert b.y < FLOOR + 0.01 && b.x > 81.99 && b.x < 638.01
+                }
+            }
+        }
+    }
+}
+
+test "a landing is reported once, with the speed before and after" {
+    let w = jar()
+    let id = w.add_body(BodyDef { vy: 240.0, ..dessert(2, 360.0, 340.0) })
+    let events: u64 = 0
+    let first_step: u64 = 0
+    for s in 0..130 {
+        w.step(DT)
+        for i in 0..w.contact_count() {
+            let c = w.contact(i)
+            events += 1
+            first_step = s
+            assert c.a == id && c.b is .None && c.wall == 2
+            assert (c.a_vy - 1614.54).abs() < 1.0
+            assert (c.a_vy_after + 302.73).abs() < 1.0
+            assert (c.y - FLOOR).abs() < 16.0 && (c.x - 360.0).abs() < 1.0
+        }
+    }
+    assert events == 1
+    assert first_step == 109
+    // the little rebounds end; then it lies there in silence
+    run(mut w, 300)
+    let late: u64 = 0
+    for _ in 0..300 {
+        w.step(DT)
+        late += w.contact_count()
+    }
+    assert late == 0
+}
+
+test "two desserts touching is one event naming the older first" {
+    let w = jar()
+    let old = w.add_body(dessert(2, 360.0, 1207.4))
+    run(mut w, 300)
+    let new = w.add_body(BodyDef { vy: 500.0, ..dessert(2, 360.0, 1000.0) })
+    let seen: u64 = 0
+    for _ in 0..60 {
+        w.step(DT)
+        for i in 0..w.contact_count() {
+            let c = w.contact(i)
+            if c.b is .Some(b) {
+                if seen == 0 {
+                    assert c.a == old && b == new
+                    assert c.b_vy > 600.0 && c.a_vy.abs() < 5.0
+                    assert c.b_vy_after < 100.0
+                    assert (c.y - 1150.0).abs() < 12.0
+                }
+                seen += 1
+            }
+        }
+        if seen > 0 { break }
+    }
+    assert seen == 1
+}
+
+test "floor and side walls count as one wall" {
+    // rolls along the floor into the side: no second event, as the walls were one body in Godot
+    let w = jar()
+    let id = w.add_body(BodyDef { friction: 0.0, bounce: 0.0, ..dessert(2, 200.0, 1207.4) })
+    run(mut w, 300)
+    w.set_velocity(id, -300.0, 0.0)
+    let events: u64 = 0
+    for _ in 0..60 {
+        w.step(DT)
+        events += w.contact_count()
+    }
+    assert state(w, id).x < 145.0
+    assert events == 0
+}
+
+test "ids survive other removals and are never reused" {
+    let w = jar()
+    let a = w.add_body(dessert(4, 200.0, 1000.0))
+    let b = w.add_body(dessert(1, 360.0, 900.0))
+    let c = w.add_body(dessert(3, 500.0, 800.0))
+    run(mut w, 30)
+    let at = state(w, c)
+    assert w.remove_body(a)
+    let kept = state(w, c)
+    assert kept.x == at.x && kept.y == at.y && kept.tier == 3
+    assert w.body(a) is .None
+    assert !w.remove_body(a) && !w.wake(a) && !w.set_position(a, 0.0, 0.0) && !w.set_velocity(a, 0.0, 0.0)
+    let d = w.add_body(dessert(0, 200.0, 600.0))
+    assert d != a && d != b && d != c
+    assert w.body(a) is .None
+    assert w.body_count() == 3
+    assert w.body_at(0).id == b && w.body_at(1).id == c && w.body_at(2).id == d
+    // The newest body's id is not handed out again either.
+    let e = w.add_body(dessert(0, 360.0, 300.0))
+    assert w.remove_body(e)
+    let f = w.add_body(dessert(0, 360.0, 300.0))
+    assert f != e && f != d && w.body(e) is .None
+    assert w.remove_body(f)
+    run(mut w, 900)
+    assert state(w, c).y > 1150.0 && state(w, d).y > 1150.0
+}
+
+test "a pile of 25 rests inside the jar without sinking into itself" {
+    let w = jar()
+    pile(mut w)
+    let top: f32 = FLOOR
+    for i in 0..w.body_count() {
+        let b = w.body_at(i)
+        assert b.asleep
+        assert b.x > 82.0 && b.x < 638.0 && b.y < FLOOR
+        top = top.min(b.y)
+    }
+    assert top < 900.0 && top > 500.0
+    assert deepest(w) < 1.0
+}
+
+test "a sleeping pile does not move" {
+    let w = jar()
+    pile(mut w)
+    let xs: Vec<f32> = []
+    let ys: Vec<f32> = []
+    for i in 0..w.body_count() {
+        xs.push(w.body_at(i).x)
+        ys.push(w.body_at(i).y)
+    }
+    w.wake_all()
+    run(mut w, 600)
+    for i in 0..w.body_count() {
+        assert (w.body_at(i).x - xs[i]).abs() < 1.0
+        assert (w.body_at(i).y - ys[i]).abs() < 1.0
+    }
+}
+
+test "a merge in a tight pile does not fling desserts" {
+    // tier, x, y, angle, vx, vy, va of a jar in play, the last one just merged. Godot's own solver,
+    // and this one before MAX_PUSH, moved something here 263 px in one step.
+    let rows: [[f32; 7]; 12] = [
+        [2.0, 143.70085, 1207.5677, -0.5497164, -28.804892, -0.029889345, -0.3611541],
+        [0.0, 611.3315, 1234.8357, -4.0456343, -13.601642, 2.247041, 0.19491975],
+        [1.0, 101.30795, 1140.7416, -34.32027, 38.25174, -230.10254, -1.1075743],
+        [2.0, 314.4773, 1218.8743, -0.37564135, -148.02777, -0.37519366, -2.1422534],
+        [1.0, 420.5533, 783.3327, -12.186838, 186.35461, -281.1534, 1.4955363],
+        [2.0, 582.77966, 985.9383, 1.2533551, -24.00647, -15.974005, 0.53012437],
+        [0.0, 602.561, 868.1269, -2.8156178, 156.77711, -126.41266, -0.9071343],
+        [3.0, 134.40245, 1006.8106, -1.8545041, -49.321968, 453.10806, -0.45994937],
+        [1.0, 224.99782, 840.38275, 0.0034129769, -66.047035, 206.20656, -0.97781295],
+        [0.0, 518.655, 786.9829, 3.1954262, 708.4728, -299.80417, 12.504486],
+        [1.0, 184.38293, 470.3998, -0.054464046, -13.09485, 689.5861, -0.14503811],
+        [7.0, 423.9875, 919.9409, -1.3342582, -2.0715814, -293.89963, 1.2776221],
+    ]
+    let w = jar()
+    for r in rows { w.add_body(BodyDef { angle: r[3], vx: r[4], vy: r[5], va: r[6], ..dessert(r[0].to_u64(), r[1], r[2]) }) }
+    let far: f32 = 0.0
+    for _ in 0..240 {
+        let before: Vec<Body> = []
+        for i in 0..w.body_count() { before.push(w.body_at(i)) }
+        w.step(DT)
+        for i in 0..w.body_count() {
+            let b = w.body_at(i)
+            far = far.max((b.x - before[i].x).hypot(b.y - before[i].y))
+        }
+    }
+    assert far > 15.0 && far < 40.0
+    for i in 0..w.body_count() {
+        let b = w.body_at(i)
+        assert b.x > 82.0 && b.x < 638.0 && b.y > 0.0 && b.y < 1264.0
+    }
+    assert deepest(w) < 3.0
+}
+
+test "the same drops always end the same, on every platform" {
+    let w = jar()
+    pile(mut w)
+    // FNV-1a over the bits of every position; the wasm build gives the same number
+    let hash: u64 = 14695981039346656037
+    for i in 0..w.body_count() {
+        let b = w.body_at(i)
+        for v in [b.x.to_bits(), b.y.to_bits(), b.angle.to_bits()] { hash = (hash ^ v.to_u64()).wrapping_mul(1099511628211) }
+    }
+    assert hash == 10991587347976897312
+}
+
+test "freeze_all stops everything" {
+    let w = jar()
+    let id = w.add_body(dessert(2, 360.0, 340.0))
+    run(mut w, 107)
+    w.freeze_all()
+    let before = state(w, id)
+    let events: u64 = 0
+    for _ in 0..30 {
+        w.step(DT)
+        events += w.contact_count()
+    }
+    assert state(w, id).y == before.y && before.y > 900.0
+    assert events == 0
+}
+
+test "stepping a warm world does not allocate" {
+    let w = jar()
+    pile(mut w)
+    w.wake_all()
+    let before = std.perf.heap_allocs()
+    for i in 0..300 {
+        if i % 50 == 0 { w.wake_all() }
+        w.step(DT)
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+test "dessert() follows the tier table" {
+    let d = dessert(4, 10.0, 20.0)
+    assert (d.mass - 19.835).abs() < 0.01
+    assert d.x == 10.0 && d.y == 20.0
+    assert dessert(5, 0.0, 0.0).friction == 0.05
+    assert (dessert(0, 0.0, 0.0).bounce - 0.2475).abs() < 0.0001
+    assert (tier_width(4) - 129.55).abs() < 0.01 && (tier_height(4) - 153.11).abs() < 0.01
+    assert (tier_radius(8) - 200.777).abs() < 0.001
+    assert tier_count() == 9
+}

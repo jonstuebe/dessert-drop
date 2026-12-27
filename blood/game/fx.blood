@@ -1,0 +1,393 @@
+namespace game
+
+/// Flashes, puffs, crumbs, rings, confetti, floating words and flying coins. All of it is for show;
+/// only `Fx.coins` reports back, when a coin lands. Every effect is a function of its age, except
+/// particles, which are stepped.
+pub struct Fx {
+    pub bits: Vec<Bit>
+    pub glows: Vec<Glow>
+    pub rings: Vec<Ring>
+    pub words: Vec<Word>
+    pub coins: Vec<FlyingCoin>
+    pub motes: Vec<Mote>
+}
+
+@derive(Copy)
+pub enum Fade { Hold { at: f32 }, None }
+
+/// How a particle's size changes over its life.
+@derive(Copy)
+pub enum Swell { Steady, Line { from: f32, to: f32 }, Bell }
+
+@derive(Copy)
+pub struct Bit {
+    art: u32
+    x: f32
+    y: f32
+    vx: f32
+    vy: f32
+    gravity: f32
+    damping: f32
+    rot: f32
+    spin: f32
+    size: f32
+    swell: Swell
+    fade: Fade
+    tint: Color
+    age: f32
+    life: f32
+}
+
+@derive(Copy)
+pub struct Glow {
+    art: u32
+    x: f32
+    y: f32
+    born: f64
+    life: f64
+    from: f32
+    to: f32
+    rot: f32
+    turn: f32
+    tint: Color
+    mix: Mix
+}
+
+@derive(Copy)
+pub struct Ring { x: f32, y: f32, born: f64, life: f64, r0: f32, r1: f32, w0: f32, tint: Color }
+
+pub struct Word { text: str, x: f32, y: f32, size: f32, w: f32, rot: f32, outline: Color, born: f64 }
+
+@derive(Copy)
+pub struct FlyingCoin { k: u64, n: u64, x: f32, y: f32, tx: f32, ty: f32, born: f64 }
+
+@derive(Copy)
+pub struct Mote { x: f32, y: f32, vx: f32, vy: f32, size: f32, age: f32 }
+
+const MOTES: u64 = 16
+const MOTE_LIFE: f32 = 9.0
+const WORD_LIFE: f64 = 1.38
+const COIN_POP: f64 = 0.26
+const COIN_REST: f64 = 0.3
+const COIN_FLY: f64 = 0.5
+
+pub fn Fx.new(mut rng: std.rand.Rng) -> Fx {
+    let fx = Fx { bits: [], glows: [], rings: [], words: [], coins: [], motes: [] }
+    for i in 0..MOTES {
+        let m = new_mote(mut rng)
+        let age = MOTE_LIFE * i.to_f32() / MOTES.to_f32()
+        fx.motes.push(Mote { age, x: m.x + m.vx * age, y: m.y + m.vy * age, ..m })
+    }
+    fx
+}
+
+priv fn new_mote(mut rng: std.rand.Rng) -> Mote {
+    let dir = std.f32.atan2(-1.0, 0.5) + rng.range_f32(-1.0, 1.0) * 40.0 * std.f32.PI / 180.0
+    let v = rng.range_f32(5.0, 16.0)
+    Mote {
+        x: 340.0 + rng.range_f32(-330.0, 330.0),
+        y: 700.0 + rng.range_f32(-520.0, 520.0),
+        vx: std.f32.cos(dir) * v,
+        vy: std.f32.sin(dir) * v,
+        size: rng.range_f32(0.07, 0.2),
+        age: 0.0,
+    }
+}
+
+/// One burst of particles: ranges are `lo..hi`, angles in degrees, sizes relative to the art.
+@derive(Copy)
+priv struct Burst {
+    art: u32
+    amount: u64
+    life: f32
+    /// Particles start anywhere within this distance.
+    within: f32 = 0.0
+    /// Half angle around straight up.
+    spread: f32 = 180.0
+    gravity: f32 = 0.0
+    v0: f32
+    v1: f32
+    damp0: f32 = 0.0
+    damp1: f32 = 0.0
+    spin: f32 = 0.0
+    turned: bool = false
+    s0: f32
+    s1: f32
+    swell: Swell = .Steady
+    fade: Fade = .None
+}
+
+priv fn rad(deg: f32) -> f32 { deg * std.f32.PI / 180.0 }
+
+priv fn burst(mut fx: Fx, mut rng: std.rand.Rng, x: f32, y: f32, b: Burst, tints: [Color]) {
+    for _ in 0..b.amount {
+        let at = rng.range_f32(0.0, std.f32.TAU)
+        let off = rng.unit_f32() * b.within
+        let dir = -std.f32.HALF_PI + rng.range_f32(-1.0, 1.0) * rad(b.spread)
+        let v = rng.range_f32(b.v0, b.v1)
+        fx.bits.push(Bit {
+            art: b.art,
+            x: x + std.f32.cos(at) * off,
+            y: y + std.f32.sin(at) * off,
+            vx: std.f32.cos(dir) * v,
+            vy: std.f32.sin(dir) * v,
+            gravity: b.gravity,
+            damping: rng.range_f32(b.damp0, b.damp1),
+            rot: if b.turned { rng.range_f32(0.0, std.f32.TAU) } else { 0.0 },
+            spin: rad(rng.range_f32(-b.spin, b.spin)),
+            size: rng.range_f32(b.s0, b.s1),
+            swell: b.swell,
+            fade: b.fade,
+            tint: tints[rng.below(tints.len())],
+            age: 0.0,
+            life: b.life,
+        })
+    }
+}
+
+/// Moves the particles, forgets what has finished, and returns how many coins landed, each as the
+/// index it had in its flight.
+pub fn Fx.step(mut fx: Fx, now: f64, dt: f32, mut rng: std.rand.Rng) -> Vec<u64> {
+    for b in mut fx.bits {
+        b.age += dt
+        b.vy += b.gravity * dt
+        if b.damping > 0.0 {
+            let v = std.f32.hypot(b.vx, b.vy)
+            let k = if v > 0.0 { std.f32.max(v - b.damping * dt, 0.0) / v } else { 0.0 }
+            b.vx *= k
+            b.vy *= k
+        }
+        b.x += b.vx * dt
+        b.y += b.vy * dt
+        b.rot += b.spin * dt
+    }
+    fx.bits.retain { b => b.age < b.life }
+    for m in mut fx.motes {
+        m.age += dt
+        m.x += m.vx * dt
+        m.y += m.vy * dt
+        if m.age >= MOTE_LIFE { m = new_mote(mut rng) }
+    }
+    fx.glows.retain { g => now - g.born < g.life }
+    fx.rings.retain { r => now - r.born < r.life }
+    fx.words.retain { w => now - w.born < WORD_LIFE }
+    let landed: Vec<u64> = []
+    let touch: Vec<(f32, f32)> = []
+    for c in fx.coins {
+        if now >= c.lands() {
+            landed.push(c.k)
+            touch.push((c.tx, c.ty))
+        }
+    }
+    fx.coins.retain { c => now < c.lands() }
+    for p in touch { fx.sugar(mut rng, p.0, p.1, 18.0, 4) }
+    landed
+}
+
+pub fn FlyingCoin.lands(c: FlyingCoin) -> f64 {
+    c.born + c.k.to_f64() * 0.07 + COIN_POP + COIN_REST + COIN_FLY
+}
+
+pub fn Fx.puff(mut fx: Fx, mut rng: std.rand.Rng, x: f32, y: f32, tint: Color, amount: u64) {
+    burst(mut fx, mut rng, x, y, Burst {
+        art: FX_PUFF, amount, life: 0.55, v0: 40.0, v1: 190.0, damp0: 120.0, damp1: 200.0,
+        s0: 0.6, s1: 1.2, swell: .Line { from: 1.0, to: 0.0 }, fade: .Hold { at: 0.3 },
+    }, [tint])
+}
+
+/// Everything a normal merge needs, matched to the dessert that was just baked.
+pub fn Fx.merge(mut fx: Fx, mut rng: std.rand.Rng, now: f64, x: f32, y: f32, tier: u64) {
+    let r = physics.tier_radius(tier)
+    let tone = tier_tone(tier)
+    fx.flash(mut rng, now, x, y, r * 1.25)
+    fx.puff(mut rng, x, y, tone.lightened(0.25), 6 + tier * 2)
+    fx.crumbs(mut rng, x, y, tier, 8 + tier * 2)
+    fx.ring(now, x, y, tone.lightened(0.45), r)
+    fx.sugar(mut rng, x, y, r, 5 + tier)
+}
+
+/// A quick bright pop with a spinning burst of rays behind it.
+pub fn Fx.flash(mut fx: Fx, mut rng: std.rand.Rng, now: f64, x: f32, y: f32, r: f32) {
+    fx.glows.push(Glow {
+        art: FX_PUFF, x, y, born: now, life: 0.24, from: r * 0.7, to: r * 2.1, rot: 0.0, turn: 0.0,
+        tint: rgba(1.0, 0.97, 0.86, 0.85), mix: .Add,
+    })
+    fx.glows.push(Glow {
+        art: RAYS, x, y, born: now, life: 0.42, from: r * 1.2, to: r * 3.4,
+        rot: rng.range_f32(0.0, std.f32.TAU), turn: 0.7, tint: rgba(1.0, 0.98, 0.9, 0.75), mix: .Over,
+    })
+}
+
+pub fn Fx.glow(mut fx: Fx, now: f64, x: f32, y: f32, r: f32) {
+    fx.glows.push(Glow {
+        art: FX_PUFF, x, y, born: now, life: 0.7, from: r, to: r * 2.2, rot: 0.0, turn: 0.0,
+        tint: Color { a: 0.9, ..hex(0xFFE7A0) }, mix: .Over,
+    })
+}
+
+priv fn crumb_art(tier: u64) -> u32 {
+    match tier {
+        0 | 4 | 5 => FX_SPRINKLE,
+        1 => FX_SHARD,
+        6 => FX_DROP,
+        8 => FX_PETAL,
+        _ => FX_CRUMB,
+    }
+}
+
+priv fn crumb_colors(tier: u64) -> Vec<Color> {
+    match tier {
+        0 => [hex(0xFF8FB1), hex(0xFFFFFF), hex(0xFFC9DB), hex(0xFFD23F)],
+        1 => [hex(0x96572F), hex(0x6A3517), hex(0xC9895A)],
+        2 => [hex(0xEBB467), hex(0xFCE2AA), hex(0xCF8C3C), hex(0x5A2A12)],
+        3 => [hex(0xCBB5F7), hex(0xF3EBFF), hex(0xFBEBCB), hex(0x9E7EE2)],
+        4 => [hex(0xFF5C8A), hex(0x3FB6E8), hex(0xFFD23F), hex(0x7ED957), hex(0xFFE6EF)],
+        5 => [hex(0xFFFFFF), hex(0x3FB6E8), hex(0xFFD23F), hex(0x7ED957), hex(0xFF8FB6)],
+        6 => [hex(0xE12643), hex(0xF0C073), hex(0xB8152F), hex(0xFFE8B6)],
+        7 => [hex(0x96572F), hex(0xFFE6EE), hex(0xE5283F), hex(0xC2814F), hex(0xFFFFFF)],
+        _ => [hex(0xFFFFFF), hex(0xF7A8C2), hex(0xFFD3E1), hex(0xF1C75B)],
+    }
+}
+
+/// Crumbs, sprinkles, glaze drops or petals: whatever the dessert is made of.
+pub fn Fx.crumbs(mut fx: Fx, mut rng: std.rand.Rng, x: f32, y: f32, tier: u64, amount: u64) {
+    let r = physics.tier_radius(tier)
+    let k = 0.3 + tier.to_f32() * 0.035
+    burst(mut fx, mut rng, x, y, Burst {
+        art: crumb_art(tier), amount, life: 0.95, within: r * 0.45, spread: 150.0, gravity: 1300.0,
+        v0: 160.0 + r, v1: 380.0 + r * 2.0, spin: 620.0, turned: true, s0: k * 0.7, s1: k * 1.5,
+        fade: .Hold { at: 0.75 },
+    }, crumb_colors(tier))
+}
+
+/// Fine sugar glints that twinkle outward.
+pub fn Fx.sugar(mut fx: Fx, mut rng: std.rand.Rng, x: f32, y: f32, r: f32, amount: u64) {
+    burst(mut fx, mut rng, x, y, Burst {
+        art: FX_STAR, amount, life: 0.6, within: r * 0.8, v0: 30.0, v1: 150.0, damp0: 80.0, damp1: 160.0,
+        s0: 0.22, s1: 0.55, swell: .Bell,
+    }, [white(0.95)])
+}
+
+/// A little cloud of flour where something lands hard; `strength` from 0 to 1.
+pub fn Fx.dust(mut fx: Fx, mut rng: std.rand.Rng, x: f32, y: f32, strength: f32) {
+    burst(mut fx, mut rng, x, y, Burst {
+        art: FX_PUFF, amount: 3 + (strength * 5.0).to_u64(), life: 0.4, spread: 85.0,
+        v0: 40.0, v1: 110.0 + strength * 90.0, damp0: 160.0, damp1: 260.0,
+        s0: 0.22, s1: 0.5 + strength * 0.25, swell: .Line { from: 0.6, to: 1.3 }, fade: .Hold { at: 0.1 },
+    }, [white(0.55)])
+}
+
+pub fn Fx.confetti(mut fx: Fx, mut rng: std.rand.Rng, x: f32, y: f32, amount: u64) {
+    let tints: [Color; 6] = [hex(0xFF6B8A), hex(0x5BC0EB), hex(0xFDE74C), hex(0x9BC53D), hex(0xC084FC), hex(0xFFFFFF)]
+    burst(mut fx, mut rng, x, y, Burst {
+        art: FX_SPRINKLE, amount, life: 1.2, spread: 75.0, gravity: 900.0, v0: 260.0, v1: 560.0,
+        spin: 540.0, turned: true, s0: 0.5, s1: 0.8, fade: .Hold { at: 0.7 },
+    }, tints)
+}
+
+pub fn Fx.stars(mut fx: Fx, mut rng: std.rand.Rng, x: f32, y: f32, amount: u64) {
+    burst(mut fx, mut rng, x, y, Burst {
+        art: FX_STAR, amount, life: 0.8, v0: 90.0, v1: 300.0, damp0: 150.0, damp1: 250.0, spin: 120.0,
+        s0: 0.5, s1: 1.0, swell: .Line { from: 1.0, to: 0.0 },
+    }, [hex(0xFFF1B0)])
+}
+
+/// A shockwave: a thick ring that thins as it spreads, with a fainter echo behind it.
+pub fn Fx.ring(mut fx: Fx, now: f64, x: f32, y: f32, tint: Color, r: f32) {
+    fx.rings.push(Ring { x, y, born: now, life: 0.42, r0: r * 0.9, r1: r * 1.9, w0: 10.0, tint })
+    fx.rings.push(Ring { x, y, born: now, life: 0.56, r0: r * 0.6, r1: r * 1.55, w0: 5.0, tint: white(0.7) })
+}
+
+/// Words that pop up at (x, y) and drift away, nudged sideways to stay on screen.
+pub fn Fx.words_at(mut fx: Fx, mut rng: std.rand.Rng, now: f64, m: Metrics, x: f32, y: f32, move text: str, size: f32, outline: Color) {
+    let w = m.width(.W700, size, text)
+    let half = std.f32.min(w / 2.0, 348.0)
+    fx.words.push(Word {
+        x: std.f32.clamp(x, half + 12.0, 708.0 - half),
+        y, size, w, rot: rng.range_f32(-0.07, 0.07), outline, born: now, text: move text,
+    })
+}
+
+/// `n` coins pop out at (x, y) and fly to (tx, ty) one after another.
+pub fn Fx.coins_to(mut fx: Fx, now: f64, x: f32, y: f32, n: u64, tx: f32, ty: f32) {
+    for k in 0..n { fx.coins.push(FlyingCoin { k, n, x, y, tx, ty, born: now }) }
+}
+
+priv fn swell_at(s: Swell, t: f32) -> f32 {
+    match s {
+        .Steady => 1.0,
+        .Line { from, to } => lerp(from, to, t),
+        .Bell => if t < 0.35 { lerp(0.2, 1.0, t / 0.35) } else { lerp(1.0, 0.0, (t - 0.35) / 0.65) },
+    }
+}
+
+priv fn fade_at(f: Fade, t: f32) -> f32 {
+    match f {
+        .None => 1.0,
+        .Hold(at) => if t < at { lerp(0.9, 0.8, t / at) } else { lerp(0.8, 0.0, (t - at) / (1.0 - at)) },
+    }
+}
+
+/// The specks of flour in the window light, which float behind the other effects.
+pub fn Fx.draw_motes(fx: Fx, mut c: Canvas) {
+    for m in fx.motes {
+        let t = m.age / MOTE_LIFE
+        let a = std.f32.min(std.f32.min(t / 0.25, (1.0 - t) / 0.25), 1.0) * 0.7
+        c.sprite(Sprite { art: FX_PUFF, x: m.x, y: m.y, w: 64.0, h: 64.0, sx: m.size, sy: m.size, tint: rgba(1.0, 0.98, 0.88, a) })
+    }
+}
+
+pub fn Fx.draw(fx: Fx, mut c: Canvas, now: f64) {
+    for g in fx.glows {
+        let t = progress(now, g.born, g.life)
+        let r = lerp(g.from, g.to, cubic_out(t))
+        c.sprite(Sprite {
+            art: g.art, x: g.x, y: g.y, w: g.to * 2.0, h: g.to * 2.0, rot: g.rot + g.turn * t,
+            sx: r / g.to, sy: r / g.to, tint: g.tint.fade(1.0 - t), mix: g.mix,
+        })
+    }
+    for b in fx.bits {
+        let t = b.age / b.life
+        let a = art(b.art)
+        let k = b.size * swell_at(b.swell, t)
+        // the sprinkle was drawn a little larger than the other shapes
+        let grow: f32 = if b.art == FX_SPRINKLE { 1.2 } else { 1.0 }
+        c.sprite(Sprite {
+            art: b.art, x: b.x, y: b.y, w: a.w * grow, h: a.h * grow, rot: b.rot, sx: k, sy: k,
+            tint: b.tint.fade(fade_at(b.fade, t)),
+        })
+    }
+    for r in fx.rings {
+        let t = progress(now, r.born, r.life)
+        c.ring(r.x, r.y, lerp(r.r0, r.r1, cubic_out(t)), lerp(r.w0, 1.0, t), r.tint.fade(1.0 - t))
+    }
+    for w in fx.words { draw_word(mut c, w, now) }
+    for k in fx.coins { draw_coin(mut c, k, now) }
+}
+
+priv fn draw_word(mut c: Canvas, w: Word, now: f64) {
+    let grown = lerp(0.4, 1.12, back_out(progress(now, w.born, 0.16)))
+    let settle = progress(now, w.born + 0.16, 0.12)
+    let k = lerp(grown, 1.0, settle)
+    let rise = 90.0 * quad_out(progress(now, w.born + 0.16, 1.1))
+    let alpha = 1.0 - progress(now, w.born + 0.76, 0.5)
+    c.push(w.x, w.y - rise, w.rot, k, k, alpha)
+    c.label(w.text, 0.0, -line_height(.W700, w.size) / 2.0, TextStyle {
+        font: .W700, size: w.size, color: white(1.0), align: .Center,
+        outline: std.f32.max(8.0, std.f32.floor(w.size / 3.0)), outline_color: w.outline,
+        shadow_y: 4.0, shadow: rgba(0.0, 0.0, 0.0, 0.25),
+    })
+    c.pop()
+}
+
+priv fn draw_coin(mut c: Canvas, k: FlyingCoin, now: f64) {
+    let start = k.born + k.k.to_f64() * 0.07
+    let pop = back_out(progress(now, start, COIN_POP))
+    let spread = (k.k.to_f32() - (k.n.to_f32() - 1.0) / 2.0) * 40.0
+    let fly = progress(now, start + COIN_POP + COIN_REST, COIN_FLY)
+    let px = lerp(k.x, k.x + spread, pop)
+    let py = lerp(k.y, k.y - 54.0, pop)
+    let size = lerp(lerp(0.2, 1.0, pop), 0.7, fly)
+    let at = cubic_in(fly)
+    c.sprite(Sprite { art: COIN, x: lerp(px, k.tx, at), y: lerp(py, k.ty, at), w: 48.0, h: 48.0, sx: size, sy: size, tint: white(1.0) })
+}
