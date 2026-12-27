@@ -90,7 +90,7 @@ pub struct Ready { at: f64, animate: bool }
 pub struct Preview { shown: f64, animate: bool }
 
 @derive(Copy)
-pub enum Hint { Shown, Leaving { at: f64 }, Gone }
+pub enum Hint { Shown, Leaving { at: f64 } }
 
 /// Twins that met during the last step.
 @derive(Copy)

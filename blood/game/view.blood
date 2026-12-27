@@ -1,0 +1,501 @@
+namespace game
+
+/// Draws the whole frame into `g.canvas`, back to front.
+pub fn Game.draw(mut g: Game) {
+    let c = std.mem.replace(mut g.canvas, Canvas.new())
+    c.clear()
+    c.view_scale(g.view.scale)
+    draw_scene(g, mut c)
+    let t = g.ui_now.to_f32()
+    c.vignette(g.danger * (0.55 + 0.45 * std.f32.sin(t * 7.0)))
+    c.push(g.view.ox, g.view.oy, 0.0, 1.0, 1.0, 1.0)
+    draw_header(g, mut c)
+    draw_ladder(g, mut c)
+    draw_footer(g, mut c)
+    draw_target(g, mut c)
+    draw_toast(g, mut c)
+    c.pop()
+    if g.over { draw_over(g, mut c) }
+    if g.hud.sheet.visible() { draw_sheet(g, mut c) }
+    g.canvas = move c
+}
+
+priv fn dim() -> Color { rgba(0.04, 0.14, 0.16, 0.55) }
+
+priv fn wood_pill() -> Color { rgba(0.16, 0.07, 0.02, 0.55) }
+
+priv fn plain(font: Font, size: f32, color: Color, align: Align) -> TextStyle { TextStyle { font, size, color, align } }
+
+// ---------- the jar and the room ----------
+
+priv fn draw_scene(g: Game, mut c: Canvas) {
+    let v = g.view
+    let k = std.f32.max(v.w / STAGE_W, v.h / STAGE_H)
+    c.sprite(Sprite { art: BG_WALL, x: v.w / 2.0, y: v.h / 2.0, w: STAGE_W * k, h: STAGE_H * k, tint: white(1.0) })
+    let shaking = g.shake > 0.0
+    let ox = v.ox + if shaking { g.shake_x } else { 0.0 }
+    let oy = v.oy + if shaking { g.shake_y } else { 0.0 }
+    c.push(ox, oy, 0.0, 1.0, 1.0, 1.0)
+    let fill_y = JAR_BOTTOM + 230.0
+    c.fill(Rect { x: -v.ox, y: fill_y, w: v.w, h: std.f32.max(v.h - v.oy - fill_y, 0.0) + 4.0 }, hex(0x6A3D21))
+    // the worktop starts 40 px above the jar floor; the art has 30 px of wall shade above that
+    c.sprite(Sprite { art: COUNTER, x: v.w / 2.0 - v.ox, y: JAR_BOTTOM - 70.0 + 155.0, w: v.w, h: 310.0, tint: white(1.0) })
+    c.image(PROP_PLANT, -40.0, JAR_BOTTOM - 226.0, 1.0)
+    c.image(PROP_CROCK, 622.0, JAR_BOTTOM - 246.0, 1.0)
+    c.image(JAR_BACK, JAR_L - 42.0, JAR_TOP - 50.0, 1.0)
+    draw_danger_line(g, mut c)
+    if g.preview is .Some(_) && g.can_drop { draw_guide(g, mut c) }
+    draw_targets(g, mut c)
+    for d in g.desserts { draw_dessert(g, mut c, d) }
+    c.image(JAR_FRONT, JAR_L - 42.0, JAR_TOP - 50.0, 1.0)
+    if g.preview is .Some(p) { draw_preview(g, mut c, p) }
+    g.fx.draw_motes(mut c)
+    draw_hint(g, mut c)
+    g.fx.draw(mut c, g.now)
+    c.pop()
+}
+
+priv fn draw_danger_line(g: Game, mut c: Canvas) {
+    let pulse = g.danger * (0.5 + 0.5 * std.f32.sin(g.ui_now.to_f32() * 11.0))
+    let col = Color { a: 0.5 + 0.5 * pulse, ..accent().mix(hex(0xFF2050), pulse) }
+    let end = JAR_R - 14.0
+    let x = JAR_L + 14.0
+    while x < end {
+        let e = std.f32.min(x + 18.0, end)
+        // a pale line underneath keeps the dashes readable over dark desserts
+        c.line(x, LOSE_Y + 2.5, e, LOSE_Y + 2.5, 9.0, white(0.3 + 0.3 * pulse))
+        c.line(x, LOSE_Y, e, LOSE_Y, 7.0, col)
+        c.circle(x, LOSE_Y, 3.5, col)
+        c.circle(e, LOSE_Y, 3.5, col)
+        x += 32.0
+    }
+}
+
+priv fn draw_guide(g: Game, mut c: Canvas) {
+    let y0 = DROP_Y + tier_half_height(g.current) + 16.0
+    let y1 = JAR_BOTTOM - 10.0
+    let y = y0
+    while y < y1 {
+        c.circle(g.aim_x, y, 3.2, white(0.75 - 0.4 * (y - y0) / (y1 - y0)))
+        y += 24.0
+    }
+}
+
+/// Pulsing rings around everything the waiting perk can be used on.
+priv fn draw_targets(g: Game, mut c: Canvas) {
+    if g.mode is .None { return }
+    let a = 0.6 + 0.35 * std.f32.sin(g.ui_now.to_f32() * 7.0)
+    for d in g.desserts {
+        if !g.is_target(d) { continue }
+        let .Some(b) = g.world.body(d.body) else { continue }
+        c.ring(b.x, b.y, tier_reach(d.tier) + 6.0, 5.0, white(a))
+    }
+}
+
+/// A dessert's picture at its size in the jar.
+pub fn dessert_sprite(tier: u64, x: f32, y: f32) -> Sprite {
+    let a = art(tier.to_u32())
+    let k = physics.tier_radius(tier) / ART_R
+    Sprite { art: tier.to_u32(), x, y, w: a.w * k, h: a.h * k, tint: white(1.0) }
+}
+
+/// How the picture is stretched at time `now`.
+pub fn Wobble.scale(w: Wobble, now: f64) -> (f32, f32) {
+    match w {
+        .Still => (1.0, 1.0),
+        .Appear(at) => {
+            let k = lerp(0.55, 1.0, elastic_out(progress(now, at, 0.35)))
+            (k, k)
+        }
+        .Squash { at, k } => {
+            let amount = if now < at + 0.06 {
+                progress(now, at, 0.06)
+            } else {
+                1.0 - elastic_out(progress(now, at + 0.06, 0.25))
+            }
+            (1.0 + k * amount, 1.0 - k * amount)
+        }
+    }
+}
+
+priv fn draw_dessert(g: Game, mut c: Canvas, d: Dessert) {
+    let .Some(b) = g.world.body(d.body) else { return }
+    let (sx, sy) = d.wobble.scale(g.now)
+    c.sprite(Sprite { rot: b.angle, sx, sy, ..dessert_sprite(d.tier, b.x, b.y) })
+}
+
+/// A smooth 0 to 1 to 0 over `half` seconds each way.
+priv fn sway(t: f32, half: f32) -> f32 { 0.5 - 0.5 * std.f32.cos(std.f32.PI * t / half) }
+
+priv fn draw_preview(g: Game, mut c: Canvas, p: Preview) {
+    let k = if p.animate { lerp(0.4, 1.0, back_out(progress(g.now, p.shown, 0.2))) } else { 1.0 }
+    let y = DROP_Y + 6.0 * sway((g.now - p.shown).to_f32(), 0.9)
+    c.sprite(Sprite { sx: k, sy: k, ..dessert_sprite(g.current, g.aim_x, y) })
+}
+
+/// The first-drop hint: a soft card, so it stays readable over any dessert.
+priv fn draw_hint(g: Game, mut c: Canvas) {
+    let alpha = match g.hint {
+        .Shown => 1.0,
+        .Leaving(at) => 1.0 - progress(g.now, at, 0.4),
+    }
+    if alpha <= 0.0 { return }
+    let line = "together to bake the next one"
+    let w = std.f32.ceil(g.metrics.width(.W650, 30.0, line)) + 60.0
+    let y = (JAR_TOP + JAR_BOTTOM) / 2.0 - 60.0
+    c.push(0.0, 0.0, 0.0, 1.0, 1.0, alpha)
+    c.panel(Rect { x: 360.0 - w / 2.0, y, w, h: 115.0 }, card(rgba(1.0, 0.98, 0.95, 0.92), 30.0, 5.0))
+    let st = plain(.W650, 30.0, ink(), .Center)
+    c.label("Drop two of the same dessert", 360.0, y + 16.0, st)
+    c.label(line, 360.0, y + 57.0, st)
+    c.pop()
+}
+
+// ---------- header ----------
+
+priv struct LogoWord { text: str, size: f32, x: f32, y: f32, top: Color, bottom: Color }
+
+priv fn draw_header(g: Game, mut c: Canvas) {
+    c.push(30.0, 14.0, -4.0 * std.f32.PI / 180.0, 1.0, 1.0, 1.0)
+    let words = [
+        LogoWord { text: "Dessert", size: 60.0, x: 0.0, y: 6.0, top: hex(0xFFFFFF), bottom: hex(0xFFC4D9) },
+        LogoWord { text: "Drop", size: 94.0, x: 36.0, y: 50.0, top: hex(0xFFF6AE), bottom: hex(0xFFA83D) },
+    ]
+    let plum = hex(0x7C1440)
+    for w in words {
+        c.label(w.text, w.x, w.y, TextStyle {
+            font: .Title, size: w.size, color: plum, outline: 26.0, outline_color: plum,
+            shadow_y: 7.0, shadow: hex(0x4E0A28), shadow_outline: 26.0,
+        })
+    }
+    for w in words {
+        c.label(w.text, w.x, w.y, TextStyle { font: .Title, size: w.size, color: accent(), outline: 11.0, outline_color: accent() })
+    }
+    for w in words { c.gradient_label(w.text, w.x, w.y, w.size, w.top, w.bottom, w.size * 0.45, w.size) }
+    let stars: [(f32, f32, f32); 3] = [(226.0, 26.0, 34.0), (6.0, 128.0, 22.0), (214.0, 136.0, 18.0)]
+    for i in 0..3 {
+        let (x, y, size) = stars[i]
+        // one twinkle of 1.4 s every 2.6 s, each star half a second after the last
+        let cycle = (g.ui_now - std.f64.floor(g.ui_now / 2.6) * 2.6).to_f32() - i.to_f32() * 0.5
+        let k = if cycle > 0.0 && cycle < 1.4 { 1.0 - 0.55 * sway(cycle, 0.7) } else { 1.0 }
+        c.sprite(Sprite { art: FX_STAR, x, y, w: size, h: size, sx: k, sy: k, tint: white(1.0) })
+    }
+    c.pop()
+    draw_score_card(g, mut c, 452.0, "Score", g.score_shown(), bumped(g.ui_now, g.hud.score_at, 1.08))
+    draw_score_card(g, mut c, 588.0, "Best", g.save.best, 1.0)
+}
+
+/// A quick swell to `amount` and a springy return.
+pub fn bumped(now: f64, at: f64, amount: f32) -> f32 {
+    if now < at + 0.1 { return lerp(1.0, amount, progress(now, at, 0.1)) }
+    lerp(amount, 1.0, elastic_out(progress(now, at + 0.1, 0.3)))
+}
+
+priv fn draw_score_card(g: Game, mut c: Canvas, x: f32, caption: str, n: u64, k: f32) {
+    let number = "$n"
+    let w = std.f32.max(112.0, std.f32.ceil(g.metrics.width(.W700, 40.0, number)) + 4.0)
+    c.push(x + w / 2.0, 68.0, 0.0, k, k, 1.0)
+    c.panel(Rect { x: -w / 2.0, y: -38.0, w, h: 76.0 }, card(surface(), 24.0, 5.0))
+    c.label(caption, 0.0, -32.0, plain(.W600, 20.0, muted(), .Center))
+    c.label(number, 0.0, -15.0, plain(.W700, 40.0, ink(), .Center))
+    c.pop()
+}
+
+// ---------- ladder ----------
+
+/// Every dessert on the shelf in proportion to the jar: 660 px wide in all, at most 135 px tall.
+pub fn ladder_slots() -> Vec<Rect> {
+    let unit = 90.0 / physics.tier_height(TOP)
+    let total: f32 = 0.0
+    for i in 0..TIERS { total += physics.tier_width(i) * unit }
+    let fit = std.f32.min(580.0 / total, 1.5)
+    let gap = (660.0 - total * fit) / 8.0
+    let x: f32 = 30.0
+    let slots: Vec<Rect> = []
+    for i in 0..TIERS {
+        let w = physics.tier_width(i) * unit * fit
+        let h = physics.tier_height(i) * unit * fit
+        slots.push(Rect { x, y: 228.0 - h, w, h })
+        x += w + gap
+    }
+    slots
+}
+
+priv fn draw_ladder(g: Game, mut c: Canvas) {
+    c.image(SHELF, 10.0, 220.0, 1.0)
+    let slots = ladder_slots()
+    for pass in 0..2 {
+        for i in 0..TIERS {
+            let r = slots[i]
+            let a = art(i.to_u32())
+            let k = r.w / physics.tier_width(i) * physics.tier_radius(i) / ART_R
+            if pass == 0 {
+                if g.biggest == .Some(i) {
+                    c.sprite(Sprite {
+                        art: FX_PUFF, x: r.cx(), y: r.cy(), w: a.w * k * 1.5, h: a.h * k * 1.5, tint: rgba(1.0, 1.0, 0.92, 0.95),
+                    })
+                }
+                continue
+            }
+            let at = g.hud.ladder_at[i]
+            let hop = if g.ui_now < at + 0.18 {
+                lerp(1.0, 1.3, back_out(progress(g.ui_now, at, 0.18)))
+            } else {
+                lerp(1.3, 1.0, elastic_out(progress(g.ui_now, at + 0.18, 0.3)))
+            }
+            let tint = if i > g.save.reached { rgba(0.2, 0.12, 0.1, 0.28) } else { white(1.0) }
+            // it hops from where it stands
+            let y = 228.0 - (228.0 - r.cy()) * hop
+            c.sprite(Sprite { art: i.to_u32(), x: r.cx(), y, w: a.w * k, h: a.h * k, sx: hop, sy: hop, tint })
+        }
+    }
+}
+
+// ---------- footer ----------
+
+pub fn Perk.ring(p: Perk) -> Color {
+    match p {
+        .Pop => hex(0xE8427F),
+        .Sweep => hex(0x3F9FE0),
+        .Upgrade => hex(0x4CBF45),
+    }
+}
+
+pub fn Perk.lip(p: Perk) -> Color {
+    match p {
+        .Pop => hex(0xA81F58),
+        .Sweep => hex(0x1F68AC),
+        .Upgrade => hex(0x1F7A2A),
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Badge { Ready, Down, Active, Cant }
+
+/// The round perk button centred on (x, y): coloured ring, icon and gold cost badge.
+priv fn draw_badge(mut c: Canvas, p: Perk, x: f32, y: f32, look: Badge, cant: bool) {
+    let r: f32 = 42.0
+    let cy = y
+    if look == .Active {
+        cy -= 6.0
+        c.circle(x, cy, r + 12.0, white(0.35))
+        c.circle(x, cy, r + 6.0, white(1.0))
+    }
+    if look == .Down {
+        cy += 4.0
+    } else {
+        c.circle(x, cy + 6.0, r, if cant { rgba(0.4, 0.38, 0.36, 1.0) } else { p.lip().darkened(0.1) })
+    }
+    c.circle(x, cy, r, if cant { rgba(0.62, 0.6, 0.58, 1.0) } else { p.ring() })
+    c.circle(x, cy, r - 5.0, if cant { hex(0xE2DCD6) } else { hex(0xFFF6EA) })
+    c.circle(x - r * 0.2, cy - r * 0.25, r * 0.45, white(0.5))
+    let size = r * 1.55
+    let tint = if cant { rgba(0.75, 0.72, 0.7, 0.75) } else { white(1.0) }
+    c.sprite(Sprite { art: p.icon(), x, y: cy, w: size, h: size, tint })
+    let bx = x + r * 0.72
+    let by = cy + r * 0.72
+    c.circle(bx, by, 17.0, gold_ink())
+    c.circle(bx, by, 14.0, if cant { hex(0xD8CDB0) } else { hex(0xFFD23F) })
+    c.label("${p.cost()}", bx, by + 7.0 - ascent(.W700, 20.0), plain(.W700, 20.0, hex(0x6B4300), .Center))
+}
+
+/// Sideways shake of a perk the player cannot afford.
+priv fn nope_shift(g: Game, p: Perk) -> f32 {
+    let .Some(r) = g.hud.refused else { return 0.0 }
+    let t = ((g.ui_now - r.at) / 0.06).to_f32()
+    if r.perk != p || t >= 4.0 { return 0.0 }
+    let stops: [f32; 5] = [0.0, -8.0, 8.0, -5.0, 0.0]
+    let i = t.to_u64()
+    lerp(stops[i], stops[i + 1], t - i.to_f32())
+}
+
+priv fn draw_footer(g: Game, mut c: Canvas) {
+    c.image(PLATE, 24.0, 1314.0, 1.5)
+    let k = lerp(0.4, 1.0, back_out(progress(g.ui_now, g.hud.next_at, 0.3)))
+    c.sprite(Sprite { sx: k, sy: k, ..fitted(g.next.to_u32(), 84.0, 1370.0, 92.0, 92.0) })
+    c.label("Up next", 84.0, 1436.0, TextStyle {
+        font: .W600, size: 22.0, color: hex(0xFFF3E2), align: .Center, shadow_y: 2.0, shadow: rgba(0.0, 0.0, 0.0, 0.35),
+    })
+
+    let coins = coins_rect()
+    let b = bumped(g.ui_now, g.hud.coins_at, 1.25)
+    c.push(coins.cx(), coins.cy(), 0.0, b, b, 1.0)
+    c.panel(Rect { x: -60.0, y: -28.0, w: 120.0, h: 56.0 }, pill(wood_pill(), wood_pill(), 0.0))
+    c.sprite(fitted(COIN, -32.0, 0.0, 50.0, 50.0))
+    c.label("${g.hud.coins_shown}", 26.0, -21.0, plain(.W700, 32.0, hex(0xFFE9A6), .Center))
+    c.pop()
+
+    for p in PERKS {
+        let r = perk_rect(p)
+        let look: Badge = if g.mode == .Some(p) { .Active } else if g.is_down(.Perk(p)) { .Down } else { .Ready }
+        draw_badge(mut c, p, r.cx() + nope_shift(g, p), r.y + 43.0, look, g.hud.coins_shown < p.cost())
+    }
+
+    let help = help_rect()
+    let bg = if g.hud.hover == .Some(.Help) { wood_pill().lightened(0.08) } else { wood_pill() }
+    c.panel(help, pill(bg, bg, 0.0))
+    c.label("?", help.cx(), help.y + 6.0, plain(.W700, 26.0, hex(0xFFE9A6), .Center))
+}
+
+pub fn Game.is_down(g: Game, b: Button) -> bool { g.hud.held && g.hud.pressed == .Some(b) }
+
+/// A pill with a thicker bottom edge.
+priv fn pill(bg: Color, lip: Color, depth: f32) -> Card {
+    Card { bg, border: lip, radius: 999.0, radius_bottom: 999.0, bottom: depth }
+}
+
+@derive(Copy)
+priv struct PillLook { bg: Color, fg: Color, lip: Color, size: f32, edge: f32 = 0.0 }
+
+/// Draws a pill button's body and returns where its text goes: pressed, the lip sinks and the
+/// text with it.
+priv fn draw_pill(g: Game, mut c: Canvas, r: Rect, b: Button, s: PillLook) -> f32 {
+    let down = g.is_down(b)
+    let bg = if g.hud.hover == .Some(b) && !down { s.bg.lightened(0.08) } else { s.bg }
+    c.panel(r, Card { side: s.edge, top: s.edge, ..pill(bg, s.lip, if down { 3.0 } else { 8.0 }) })
+    r.y + if down { 19.0 } else { 14.0 }
+}
+
+priv fn draw_button(g: Game, mut c: Canvas, r: Rect, b: Button, text: str, s: PillLook) {
+    let y = draw_pill(g, mut c, r, b, s)
+    c.label(text, r.cx(), y, plain(.W700, s.size, s.fg, .Center))
+}
+
+// ---------- strip and toast ----------
+
+priv fn draw_target(g: Game, mut c: Canvas) {
+    let .Some(p) = g.mode else { return }
+    let (strip, cancel) = target_rects(g.metrics, p)
+    c.panel(strip, card(surface(), 999.0, 6.0))
+    c.label(target_text(p), strip.x + 26.0, strip.y + 23.0, plain(.W600, 26.0, ink(), .Left))
+    draw_button(g, mut c, cancel, .Cancel, "Cancel", PillLook { bg: line_color(), fg: ink(), lip: hex(0xD9BFA9), size: 24.0 })
+}
+
+priv fn draw_toast(g: Game, mut c: Canvas) {
+    let .Some(t) = g.hud.toast else { return }
+    let alpha = progress(g.ui_now, t.at, 0.25) * (1.0 - progress(g.ui_now, t.at + 2.95, 0.3))
+    let y = lerp(92.0, 124.0, back_out(progress(g.ui_now, t.at, 0.35)))
+    let text_w = std.f32.max(g.metrics.width(.W700, 28.0, t.title), g.metrics.width(.W500, 21.0, t.sub))
+    let w = std.f32.min(132.0 + std.f32.ceil(text_w), 660.0)
+    c.push(360.0 - w / 2.0, y, 0.0, 1.0, 1.0, alpha)
+    c.panel(Rect { x: 0.0, y: 0.0, w, h: 96.0 }, card(surface(), 30.0, 6.0))
+    c.sprite(fitted(t.art, 52.0, 48.0, 76.0, 76.0))
+    c.label(t.title, 104.0, 18.0, plain(.W700, 28.0, ink(), .Left))
+    c.label(t.sub, 104.0, 51.0, plain(.W500, 21.0, muted(), .Left))
+    c.pop()
+}
+
+// ---------- game over ----------
+
+priv fn draw_over(g: Game, mut c: Canvas) {
+    let t = g.ui_now - g.hud.over_at
+    let now = g.ui_now
+    let at = g.hud.over_at
+    c.push(0.0, 0.0, 0.0, 1.0, 1.0, progress(now, at, 0.25))
+    c.fill(Rect { x: 0.0, y: 0.0, w: g.view.w, h: g.view.h }, dim())
+    let p = over_rect(g.metrics, g.view)
+    let k = lerp(0.7, 1.0, back_out(progress(now, at, 0.45)))
+    c.push(p.cx(), p.cy(), 0.0, k, k, 1.0)
+    c.push(-p.cx(), -p.cy(), 0.0, 1.0, 1.0, 1.0)
+    c.panel(p, card(surface(), 44.0, 10.0))
+    // The icing, title and trophy are laid out for a 540 px card and sit at its left, as in Godot.
+    let x = p.x + 270.0
+    c.image(ICING, p.x, p.y, 1.0)
+    c.label("The jar is full!", x, p.y + 14.0, TextStyle {
+        font: .Title, size: 50.0, color: white(1.0), align: .Center, outline: 12.0, outline_color: accent_dark(),
+        shadow_y: 4.0, shadow: hex(0x7C1440), shadow_outline: 12.0,
+    })
+    let spin = (t / 24.0).to_f32() * std.f32.TAU
+    c.sprite(Sprite { art: RAYS, x, y: p.y + 238.0, w: 330.0, h: 330.0, rot: spin, tint: Color { a: 0.75, ..hex(0xFFD98A) } })
+    c.sprite(fitted(PLATE, x, p.y + 244.0, 210.0, 210.0))
+    let top = g.biggest ?? 0
+    let cycle = (t - std.f64.floor(t / 2.8) * 2.8).to_f32()
+    let bob = if cycle > 0.8 { 7.0 * sway(cycle - 0.8, 1.0) } else { 0.0 }
+    let grow = back_out(progress(now, at + 0.25, 0.5))
+    c.sprite(Sprite { sx: grow, sy: grow, ..fitted(top.to_u32(), x, p.y + 238.0 - bob, 150.0, 150.0) })
+
+    let mid = p.cx()
+    let biggest = "Biggest dessert: ${tier_name(top)}"
+    let chip_w = std.f32.ceil(g.metrics.width(.W600, 24.0, biggest)) + 44.0
+    c.panel(Rect { x: mid - chip_w / 2.0, y: p.y + 340.0, w: chip_w, h: 40.0 }, pill(line_color(), line_color(), 0.0))
+    c.label(biggest, mid, p.y + 344.0, plain(.W600, 24.0, muted(), .Center))
+    let counted = lerp(0.0, g.score.to_f32(), progress(now, at + 0.2, 0.9)).to_u64()
+    c.label("$counted", mid, p.y + 384.0, TextStyle {
+        font: .W700, size: 108.0, color: ink(), align: .Center, shadow_y: 5.0, shadow: edge(),
+    })
+    c.label("points", mid, p.y + 498.0, plain(.W600, 22.0, muted(), .Center))
+    if g.new_best {
+        c.label("★  New best score!  ★", mid, p.y + 530.0, plain(.W600, 26.0, accent(), .Center))
+    } else {
+        c.label("Best: ${g.save.best}", mid, p.y + 530.0, plain(.W600, 26.0, muted(), .Center))
+    }
+    let share = share_rect(p)
+    let y = draw_pill(g, mut c, share, .Share, PillLook { bg: white(1.0), fg: ink(), lip: edge(), size: 30.0, edge: 2.0 })
+    let label = if now - g.hud.copied_at < 1.8 { "Copied!" } else { "Share" }
+    let text_w = g.metrics.width(.W700, 30.0, label)
+    let left = share.cx() - (24.8 + 12.0 + text_w) / 2.0
+    c.sprite(fitted(UI_SHARE, left + 12.4, y + 19.0, 24.8, 29.8))
+    c.label(label, left + 36.8, y, plain(.W700, 30.0, ink(), .Left))
+    draw_button(g, mut c, again_rect(p), .Again, "Play again", PillLook { bg: accent(), fg: white(1.0), lip: accent_dark(), size: 30.0 })
+    c.pop()
+    c.pop()
+    c.pop()
+}
+
+// ---------- perks sheet ----------
+
+priv fn draw_sheet(g: Game, mut c: Canvas) {
+    let l = g.sheet_layout()
+    let w = g.view.w
+    let mid = w / 2.0
+    let s = g.hud.sheet
+    c.push(0.0, 0.0, 0.0, 1.0, 1.0, s.alpha(g.ui_now))
+    c.fill(Rect { x: 0.0, y: 0.0, w, h: g.view.h }, dim().fade(s.shade(g.ui_now, l.h)))
+    c.push(0.0, l.top + s.offset(g.ui_now), 0.0, 1.0, 1.0, 1.0)
+    // it runs on below the window, so pulling it up never shows a gap
+    c.panel(Rect { x: 0.0, y: 0.0, w, h: l.h + RUBBER_MAX + 16.0 }, Card { radius_bottom: 0.0, ..card(surface(), 48.0, 0.0) })
+    c.panel(Rect { x: mid - 36.0, y: 34.0, w: 72.0, h: 7.0 }, pill(edge(), edge(), 0.0))
+    c.label("Perks", mid, 51.0, plain(.Title, 52.0, accent(), .Center))
+    draw_lines(mut c, l.lead, mid, 121.0, plain(.W500, 24.0, muted(), .Center))
+    draw_earnings(g, mut c, l.earn)
+    for row in l.rows { draw_row(mut c, row, g.hud.coins_shown) }
+    draw_button(g, mut c, l.ok, .GotIt, "Got it", PillLook { bg: accent(), fg: white(1.0), lip: accent_dark(), size: 32.0 })
+    c.pop()
+    c.pop()
+}
+
+priv fn draw_lines(mut c: Canvas, lines: Vec<str>, x: f32, y: f32, st: TextStyle) {
+    let at = y
+    for s in lines {
+        c.label(s, x, at, st)
+        at += line_height(st.font, st.size) + 3.0
+    }
+}
+
+priv fn draw_earnings(g: Game, mut c: Canvas, r: Rect) {
+    c.panel(r, Card { shadow: 0.0, ..card(line_color(), 28.0, 0.0) })
+    let x = r.x + 24.0
+    let right = r.x + r.w - 24.0
+    c.label("How to earn coins", x, r.y + 16.0, plain(.W700, 26.0, ink(), .Left))
+    let cakes: [(u64, str); 2] = [(7, "Bake a strawberry cake"), (8, "Bake a wedding cake")]
+    for i in 0..2 {
+        let y = r.y + 85.0 + 68.0 * i.to_f32()
+        c.sprite(fitted(cakes[i].0.to_u32(), x + 32.0, y, 64.0, 64.0))
+        c.label(cakes[i].1, x + 78.0, y - 17.0, plain(.W600, 26.0, ink(), .Left))
+        c.label("+${tier_coins(cakes[i].0)}", right - 50.0, y - 18.0, plain(.W700, 28.0, ink(), .Right))
+        c.sprite(fitted(COIN, right - 18.0, y, 36.0, 36.0))
+    }
+    c.label("Coins carry over between games. You have ${g.hud.coins_shown}.", x, r.y + 189.0, plain(.W500, 21.0, muted(), .Left))
+}
+
+priv fn draw_row(mut c: Canvas, row: PerkRow, coins: u64) {
+    let r = row.rect
+    let p = row.perk
+    c.panel(r, Card { shadow: 0.0, ..card(white(1.0), 28.0, 3.0) })
+    draw_badge(mut c, p, r.x + 62.0, r.y + 60.0, .Ready, false)
+    c.label(p.name(), r.x + 124.0, r.y + 14.0, plain(.W700, 28.0, p.lip(), .Left))
+    let right = r.x + r.w - 20.0
+    c.label("${p.cost()}", right - 40.0, r.y + 15.0, plain(.W700, 26.0, gold_ink(), .Right))
+    c.sprite(fitted(COIN, right - 16.0, r.y + 31.0, 32.0, 32.0))
+    draw_lines(mut c, row.lines, r.x + 124.0, r.y + 49.0, plain(.W500, 22.0, muted(), .Left))
+}
