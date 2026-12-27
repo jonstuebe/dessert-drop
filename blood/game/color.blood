@@ -51,6 +51,4 @@ pub fn edge() -> Color { hex(0xDFC79F) }
 pub fn brass() -> Color { hex(0xCBA358) }
 pub fn gold_ink() -> Color { hex(0x875500) }
 pub fn green() -> Color { hex(0x245540) }
-/// The dark lacquer of the coin pill.
-pub fn lacquer() -> Color { hex(0x122A23) }
 pub fn cream() -> Color { hex(0xFFF3DC) }

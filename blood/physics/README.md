@@ -54,7 +54,7 @@ and 303 after.
 
 ## Collision shapes
 
-`shapes.blood` is generated from `assets/art/d*.svg`. After changing the art or a tier:
+`shapes.blood` is generated from `assets/art/d*.webp`. After changing the art or a tier:
 
 ```sh
 python3 tools/gen_physics_shapes.py          # rewrite the table (needs Chrome, not Godot)
