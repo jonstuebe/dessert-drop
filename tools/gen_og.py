@@ -20,8 +20,7 @@ import tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ART = os.path.join(ROOT, "assets", "art")
 FONTS = os.path.join(ROOT, "assets", "fonts")
-DEFAULT_OUT = ("/private/tmp/claude-501/-Users-jonstuebe-orca-dessert-drop/"
-               "5b00bb4a-3b2f-46e5-951b-c974127d2abc/scratchpad/og")
+DEFAULT_OUT = os.path.join(ROOT, "export", "og")
 W, H = 1200, 630
 CHROME_CANDIDATES = [
     os.environ.get("CHROME", ""),
@@ -31,7 +30,7 @@ CHROME_CANDIDATES = [
     shutil.which("chromium") or "",
 ]
 
-# palette (web/shell.html and scripts/ui.gd)
+# palette (web/index.html and blood/game/color.blood)
 INK, MUTED = "#4A2618", "#7A5648"
 ACCENT, ACCENT_DK = "#E8427F", "#A81F58"
 PLUM, PLUM_DK = "#7C1440", "#4E0A28"
@@ -40,7 +39,7 @@ WALL = "#AEE0D8"
 
 DESSERTS = ["d0_sprinkle", "d1_chip", "d2_cookie", "d3_macaron", "d4_cupcake",
             "d5_donut", "d6_pie", "d7_cake", "d8_wedding"]
-GROWTH = [1.10, 1.13, 1.16, 1.19, 1.22, 1.25, 1.28, 1.31]   # scripts/tiers.gd
+GROWTH = [1.10, 1.13, 1.16, 1.19, 1.22, 1.25, 1.28, 1.31]
 ART_R = 30.0
 
 _uid = 0
@@ -162,7 +161,7 @@ def pill(cx, cy, w, h, label, size, fill=SURFACE, ink=INK, edge=EDGE, line=LINE,
 
 
 def tile_wall():
-    """Mint tiled wall, the same pattern as the preloader in web/shell.html."""
+    """Mint tiled wall, the same pattern as the preloader in web/index.html."""
     pid, gid, lid = uid("tile"), uid("wall"), uid("glow")
     return (f'<defs><pattern id="{pid}" width="112" height="56" patternUnits="userSpaceOnUse">'
             f'<path d="M0 1H112M0 29H112M1 1V29M57 29V57" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="2"/>'

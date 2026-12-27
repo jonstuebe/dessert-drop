@@ -2,7 +2,7 @@
 """Generates every SVG in assets/art/. Run: python3 tools/gen_art.py
 
 Desserts are drawn in design units where the base radius r = 30, centred on the
-physics body. Godot rasterises these with ThorVG, so: no filters, patterns, text
+physics body. The browser rasterises these at every size, so: no filters, patterns, text
 or CSS. Soft shadows are radial gradients that fade to transparent.
 """
 import math, os, random
@@ -662,7 +662,7 @@ def perk_upgrade():
 
 
 # ---------- scene ----------
-# Jar: inner walls line up with the physics walls (see scripts/game.gd). The glass
+# Jar: inner walls line up with the physics walls (see blood/game/game.blood). The glass
 # thickness is drawn outside the inner edge, so desserts never overlap it.
 L, Rr, TOP, BOT = 42, 598, 50, 889
 GT, GB = 11, 20          # wall and base thickness
@@ -855,10 +855,10 @@ def bg_wall():
     g.save("bg_wall.svg")
 
 
-# Counter sprite layout (design px from the top of the SVG). game.gd places the
+# Counter sprite layout (design px from the top of the SVG). view.blood places the
 # sprite so that COUNTER_TOP lines up 40 px above the jar floor.
 COUNTER_PAD, COUNTER_SURF, COUNTER_NOSE, COUNTER_H = 30, 68, 14, 310
-COUNTER_BASE = "#6A3D21"   # colour at the very bottom; game.gd fills below with the same
+COUNTER_BASE = "#6A3D21"   # colour at the very bottom; view.blood fills below with the same
 
 
 def counter():

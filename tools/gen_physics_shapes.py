@@ -16,7 +16,7 @@ traced, and the outline becomes a circle or a few convex hulls, body-local, in g
   gets one hull per layer instead of one that bridges the notches between them.
 
 The tracing steps are those of Godot's BitMap.opaque_to_polygons and the shape rules those of
-the old scripts/tiers.gd, so the physics still matches the game it replaced
+the Godot version, so the physics still matches the game it replaced
 (tools/compare_physics/ checks that).
 
 Needs only the Python standard library and Google Chrome or Chromium (set CHROME=... if it is

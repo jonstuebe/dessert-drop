@@ -34,7 +34,7 @@ All static boxes count as one wall, so rolling from the floor onto a side wall i
 Each contact has the velocities before the impact (`a_vx`, `b_vx`, ...) and after it
 (`a_vx_after`, `b_vx_after`, ...). **To match the Godot game's sound, squash and dust, use the
 `_after` ones**: Godot ran `body_entered` once the step was solved, so the thresholds in
-`dessert.gd` (260 and 420 px/s) were tuned to those. A dropped cookie lands at 1615 px/s before
+the game (260 and 420 px/s) were tuned to those. A dropped cookie lands at 1615 px/s before
 and 303 after.
 
 ## Behaviour to know about
@@ -56,7 +56,7 @@ python3 tools/gen_physics_shapes.py          # rewrite the table (needs Chrome, 
 python3 tools/gen_physics_shapes.py --check  # is it up to date?
 ```
 
-The tier list (sizes, friction, bounce) is `TIERS` in that script, copied from `scripts/tiers.gd`.
+The tier list (sizes, friction, bounce) is `TIERS` in that script.
 
 ## Checking it
 
