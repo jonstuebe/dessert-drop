@@ -580,8 +580,10 @@ function trapError(x, err) {
 		if (!kind) {
 			return err;
 		}
-		const at = slice(new Uint8Array(x.memory.buffer, v.getUint32(8, true), v.getUint32(12, true)), 0, 200);
-		return new Error('The game stopped unexpectedly (trap ' + kind + ' at ' + v.getUint32(4, true) + ' in ' + at + ').');
+		// where it happened, when the module knows
+		const len = v.getUint32(12, true);
+		const at = len ? ' at line ' + v.getUint32(4, true) + ' of ' + slice(new Uint8Array(x.memory.buffer, v.getUint32(8, true), len), 0, 200) : '';
+		return new Error('The game stopped unexpectedly (trap ' + kind + at + ').');
 	} catch (e) {
 		return err;
 	}

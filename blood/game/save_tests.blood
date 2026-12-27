@@ -1,0 +1,51 @@
+namespace game
+
+/// What Godot's ConfigFile wrote in the browser.
+priv const GODOT_SAVE: str = "[player]\n\nbest=1235\nreached=7\ncoins=4\nearned_once=true\n"
+
+test "Godot's save is read" {
+    assert Save.parse(GODOT_SAVE) == .Some(Save { best: 1235, reached: 7, coins: 4, earned_once: true })
+}
+
+test "our own save reads back" {
+    let s = Save { best: 98765, reached: 8, coins: 0, earned_once: true }
+    assert Save.parse(s.encode()) == .Some(s)
+}
+
+test "damaged lines keep their defaults and the rest survive" {
+    let s = Save.parse("[other]\nbest=9\n[player]\r\nbest=12x\ncoins=-3\nreached=99\nnonsense\nearned_once=true\n")
+    assert s == .Some(Save { best: 0, reached: 8, coins: 3, earned_once: true })
+}
+
+test "something that is not a save is refused" {
+    assert Save.parse("") is .None
+    assert Save.parse("best=12\n") is .None
+}
+
+test "a new player gets three coins and a welcome" {
+    let g = Game.new(1, .None)
+    assert g.save == Save { best: 0, reached: 3, coins: 3, earned_once: false }
+    for _ in 0..70 { g.frame(0.016666666666666666) }
+    let .Some(t) = g.hud.toast else { assert false; return }
+    assert t.title == "A welcome gift: 3 coins"
+}
+
+test "importing Godot's save replaces the welcome and stores it our way" {
+    let g = Game.new(1, .None)
+    g.events.clear()
+    assert g.import_save(GODOT_SAVE)
+    assert g.save == Save { best: 1235, reached: 7, coins: 4, earned_once: true }
+    assert g.hud.coins_shown == 4
+    assert g.events.ops[0] == EV_SAVE
+    assert std.text.from_utf8_lossy(g.events.text.view_of()) == g.save.encode()
+    for _ in 0..70 { g.frame(0.016666666666666666) }
+    assert g.hud.toast is .None
+}
+
+test "importing late never lowers what was earned since" {
+    let g = Game.new(1, .Some(Save { best: 2000, reached: 5, coins: 9, earned_once: false }))
+    assert g.import_save(GODOT_SAVE)
+    assert g.save == Save { best: 2000, reached: 7, coins: 9, earned_once: true }
+    assert !g.import_save("junk")
+    assert g.save.best == 2000
+}

@@ -233,8 +233,8 @@ pub fn Game.paused(g: Game) -> bool { g.hud.sheet.visible() && !g.over }
 // ---------- time ----------
 
 /// Advances everything by `dt` seconds of real time.
-pub fn Game.frame(mut g: Game, dt: f64) {
-    let dt = std.f64.clamp(dt, 0.0, STEP * MAX_STEPS.to_f64())
+pub fn Game.frame(mut g: Game, real_dt: f64) {
+    let dt = std.f64.clamp(real_dt, 0.0, STEP * MAX_STEPS.to_f64())
     g.ui_now += dt
     g.tick_hud()
     if g.paused() { return }

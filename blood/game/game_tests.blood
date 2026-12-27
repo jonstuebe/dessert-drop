@@ -1,0 +1,405 @@
+namespace game
+
+/// A returning player's game with `coins` to spend.
+priv fn playing(coins: u64) -> Game {
+    let g = Game.new(7, .Some(Save { best: 50, reached: 8, coins, earned_once: true }))
+    g.events.clear()
+    g
+}
+
+priv fn seconds(mut g: Game, s: f64) { for _ in 0..(s / STEP + 0.5).to_u64() { g.step() } }
+
+/// Puts a dessert at rest at (x, y).
+priv fn place(mut g: Game, tier: u64, x: f32, y: f32) -> physics.BodyId { g.spawn(tier, x, y, 0.0, 0.0, 0.0, .Still) }
+
+/// Stands a dessert on the floor.
+priv fn stand(mut g: Game, tier: u64, x: f32) -> physics.BodyId { place(mut g, tier, x, JAR_BOTTOM - tier_half_height(tier) - 1.0) }
+
+priv fn tiers(g: Game) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for d in g.desserts { out.push(d.tier) }
+    out.sort()
+    out
+}
+
+/// Bakes one dessert of tier `n` by merging two of the tier below in mid-air.
+priv fn bake(mut g: Game, n: u64) {
+    let a = place(mut g, n - 1, 300.0, 800.0)
+    let b = place(mut g, n - 1, 380.0, 800.0)
+    g.merge(a, b)
+}
+
+priv fn count_events(g: Game, op: f32) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < g.events.ops.len() {
+        let at = g.events.ops[i]
+        if at == op { n += 1 }
+        i += if at == EV_PLAY { 4 } else if at == EV_SAVE { 3 } else if at == EV_SHARE { 5 } else if at == EV_RUN_ACTIVE { 2 } else { 1 }
+    }
+    n
+}
+
+/// Two desserts starting to touch, both at rest.
+priv fn touch(a: physics.BodyId, b: physics.BodyId) -> physics.Contact {
+    physics.Contact {
+        a, b: .Some(b), wall: 0, x: 0.0, y: 0.0, a_vx: 0.0, a_vy: 0.0, b_vx: 0.0, b_vy: 0.0,
+        a_vx_after: 0.0, a_vy_after: 0.0, b_vx_after: 0.0, b_vy_after: 0.0,
+    }
+}
+
+// ---------- merging ----------
+
+test "two of a kind that touch become one of the next kind between them" {
+    let g = playing(0)
+    let _ = place(mut g, 2, 300.0, 1200.0)
+    let _ = place(mut g, 2, 400.0, 1200.0)
+    seconds(mut g, 0.6)
+    assert tiers(g) == [3]
+    let b = g.world.body(g.desserts[0].body)
+    let .Some(b) = b else { assert false; return }
+    assert b.x > 320.0 && b.x < 380.0
+}
+
+test "different desserts that touch stay as they are" {
+    let g = playing(0)
+    let _ = place(mut g, 2, 300.0, 1200.0)
+    let _ = place(mut g, 3, 400.0, 1200.0)
+    seconds(mut g, 1.0)
+    assert tiers(g) == [2, 3]
+    assert g.score == 0
+}
+
+test "three of a kind merge only two, and the third waits for a new partner" {
+    let g = playing(0)
+    let a = place(mut g, 1, 300.0, 700.0)
+    let b = place(mut g, 1, 380.0, 700.0)
+    let c = place(mut g, 1, 460.0, 700.0)
+    g.touched(touch(a, b))
+    g.touched(touch(b, c))
+    g.step()
+    assert tiers(g) == [1, 2]
+    assert !g.desserts.any({ d => d.merging })
+    let partner = place(mut g, 1, 520.0, 700.0)
+    g.touched(touch(c, partner))
+    g.step()
+    assert tiers(g) == [2, 2]
+}
+
+test "a merge pushes its neighbours away" {
+    let g = playing(0)
+    let near = place(mut g, 0, 460.0, 800.0)
+    bake(mut g, 3)
+    let .Some(b) = g.world.body(near) else { assert false; return }
+    assert b.vx > 50.0
+    assert b.vy < 0.0
+}
+
+test "two wedding cakes vanish for 100 points" {
+    let g = playing(0)
+    let a = place(mut g, 8, 250.0, 900.0)
+    let b = place(mut g, 8, 450.0, 900.0)
+    g.merge(a, b)
+    assert g.desserts.is_empty()
+    assert g.world.body_count() == 0
+    assert g.score == 100
+}
+
+// ---------- scoring ----------
+
+test "each dessert is worth what Godot paid for it" {
+    let want: [u64; 9] = [1, 3, 6, 10, 15, 21, 28, 36, 45]
+    for n in 1..TIERS {
+        let g = playing(0)
+        bake(mut g, n)
+        assert g.score == want[n]
+    }
+}
+
+test "the score on screen runs up to the real one" {
+    let g = playing(0)
+    bake(mut g, 8)
+    assert g.score_shown() == 0
+    g.ui_now += 0.175
+    assert g.score_shown() == 22
+    g.ui_now += 0.2
+    assert g.score_shown() == 45
+}
+
+// ---------- coins and the ladder ----------
+
+test "only the two big cakes pay coins" {
+    let want: [u64; 9] = [0, 0, 0, 0, 0, 0, 0, 2, 5]
+    for n in 1..TIERS {
+        let g = playing(10)
+        bake(mut g, n)
+        assert g.save.coins == 10 + want[n]
+    }
+}
+
+test "coins on screen wait for the first one to land" {
+    let g = playing(1)
+    bake(mut g, 7)
+    assert g.hud.coins_shown == 1
+    for _ in 0..70 { g.frame(0.016666666666666666) }
+    assert g.hud.coins_shown == 3
+}
+
+test "a first ever coin gets a toast, later ones do not" {
+    let g = Game.new(7, .Some(Save { reached: 8 }))
+    bake(mut g, 7)
+    let .Some(t) = g.hud.toast else { assert false; return }
+    assert t.title == "You earned coins!"
+    assert g.save.earned_once
+    let again = playing(0)
+    bake(mut again, 7)
+    assert again.hud.toast is .None
+}
+
+test "a new dessert unlocks its place on the ladder and is saved" {
+    let g = Game.new(7, .Some(Save { reached: 3 }))
+    g.events.clear()
+    bake(mut g, 4)
+    assert g.save.reached == 4
+    assert count_events(g, EV_SAVE) == 1
+    let .Some(t) = g.hud.toast else { assert false; return }
+    assert t.title == "New dessert: Cupcake"
+    assert t.sub == "Next up: Donut"
+}
+
+// ---------- dropping ----------
+
+test "the next drop waits 0.42 s" {
+    let g = playing(0)
+    assert g.drop()
+    assert !g.drop()
+    seconds(mut g, 0.40)
+    assert !g.can_drop
+    seconds(mut g, 0.04)
+    assert g.can_drop
+    assert g.drop()
+    assert g.desserts.len() == 2
+}
+
+test "a drop releases the dessert in hand and brings up the next" {
+    let g = playing(0)
+    g.current = 3
+    g.next = 1
+    g.aim(500.0)
+    assert g.drop()
+    assert tiers(g) == [3]
+    assert g.current == 1
+    let .Some(b) = g.world.body(g.desserts[0].body) else { assert false; return }
+    assert b.x == 500.0 && b.y == DROP_Y && b.vy == 240.0
+}
+
+test "aiming keeps the dessert inside the walls" {
+    let g = playing(0)
+    g.current = 2
+    g.aim(-100.0)
+    assert g.aim_x == JAR_L + tier_half_width(2) + 4.0
+    g.aim(2000.0)
+    assert g.aim_x == JAR_R - tier_half_width(2) - 4.0
+}
+
+test "drops are the four smallest, at Godot's odds" {
+    assert drop_tier(0.0) == 0 && drop_tier(0.339) == 0
+    assert drop_tier(0.34) == 1 && drop_tier(0.639) == 1
+    assert drop_tier(0.64) == 2 && drop_tier(0.859) == 2
+    assert drop_tier(0.86) == 3 && drop_tier(0.999) == 3
+}
+
+// ---------- perks ----------
+
+test "Pop removes the tapped dessert for one coin" {
+    let g = playing(3)
+    let _ = stand(mut g, 2, 200.0)
+    let _ = stand(mut g, 3, 500.0)
+    g.start_perk(.Pop)
+    assert !g.drop()
+    assert !g.use_perk_at(350.0, 600.0)
+    assert g.mode == .Some(.Pop) && g.save.coins == 3
+    assert g.use_perk_at(505.0, JAR_BOTTOM - 40.0)
+    assert tiers(g) == [2]
+    assert g.save.coins == 2
+    assert g.mode is .None
+}
+
+test "a used perk rests the hand for 0.35 s" {
+    let g = playing(3)
+    let _ = stand(mut g, 2, 200.0)
+    g.start_perk(.Pop)
+    let _ = g.use_perk_at(200.0, JAR_BOTTOM - 40.0)
+    seconds(mut g, 0.33)
+    assert !g.drop()
+    seconds(mut g, 0.04)
+    assert g.drop()
+}
+
+test "Upgrade turns a cookie into a macaron for three coins and pays none" {
+    let g = playing(3)
+    let _ = stand(mut g, 6, 300.0)
+    g.start_perk(.Upgrade)
+    assert g.use_perk_at(300.0, 1150.0)
+    assert tiers(g) == [7]
+    assert g.save.coins == 0
+    assert g.score == 0
+}
+
+test "Upgrade leaves a wedding cake alone" {
+    let g = playing(5)
+    let _ = stand(mut g, 8, 300.0)
+    g.start_perk(.Upgrade)
+    assert g.mode is .None
+    let _ = stand(mut g, 0, 600.0)
+    g.start_perk(.Upgrade)
+    assert g.mode == .Some(.Upgrade)
+    assert !g.use_perk_at(300.0, 1060.0)
+    assert g.save.coins == 5
+}
+
+test "Sweep clears every one of the smallest kind for two coins" {
+    let g = playing(2)
+    let _ = stand(mut g, 1, 150.0)
+    let _ = stand(mut g, 3, 300.0)
+    let _ = stand(mut g, 1, 450.0)
+    let _ = stand(mut g, 2, 570.0)
+    g.start_perk(.Sweep)
+    assert g.save.coins == 0
+    seconds(mut g, 0.2)
+    assert tiers(g) == [2, 3]
+    assert g.score == 0
+}
+
+test "a perk that costs too much is refused" {
+    let g = playing(1)
+    let _ = stand(mut g, 1, 150.0)
+    g.start_perk(.Sweep)
+    g.start_perk(.Upgrade)
+    assert g.mode is .None && g.save.coins == 1 && g.desserts.len() == 1
+    let .Some(t) = g.hud.toast else { assert false; return }
+    assert t.title == "Upgrade costs 3 coins"
+    assert t.sub == "You need 2 more. A strawberry cake pays 2."
+}
+
+test "perks cost nothing in an empty jar" {
+    let g = playing(6)
+    for p in PERKS { g.start_perk(p) }
+    assert g.save.coins == 6 && g.mode is .None
+}
+
+test "tapping a waiting perk again cancels it" {
+    let g = playing(3)
+    let _ = stand(mut g, 1, 150.0)
+    g.start_perk(.Pop)
+    assert g.preview is .None
+    g.start_perk(.Pop)
+    assert g.mode is .None && g.preview is .Some(_) && g.save.coins == 3
+}
+
+// ---------- overflow ----------
+
+/// A column of wedding cakes whose top one rests above the line.
+priv fn overfull() -> Game {
+    let g = playing(3)
+    g.score = 60
+    let wide = stand(mut g, 8, 360.0)
+    let .Some(b) = g.world.body(wide) else { return g }
+    let _ = place(mut g, 7, 360.0, b.y - tier_half_height(8) - tier_half_height(7) - 1.0)
+    let _ = place(mut g, 6, 360.0, b.y - tier_half_height(8) - 2.0 * tier_half_height(7) - tier_half_height(6) - 2.0)
+    g
+}
+
+test "a dessert above the line ends the game after 1.5 s of grace and 2.2 s of warning" {
+    let g = overfull()
+    let steps: u64 = 0
+    while !g.over && steps < 1200 {
+        g.step()
+        steps += 1
+    }
+    let took = steps.to_f64() * STEP
+    assert g.over
+    assert took > 3.68 && took < 3.9
+}
+
+test "nothing ends while a perk waits, and the warning starts again after it" {
+    let g = overfull()
+    seconds(mut g, 3.0)
+    assert g.danger > 0.9
+    g.start_perk(.Pop)
+    seconds(mut g, 5.0)
+    assert !g.over && g.danger == 0.0
+    g.cancel_perk()
+    seconds(mut g, 2.1)
+    assert !g.over
+    seconds(mut g, 0.3)
+    assert g.over
+}
+
+test "desserts below the line are safe" {
+    let g = playing(0)
+    let _ = stand(mut g, 8, 300.0)
+    seconds(mut g, 6.0)
+    assert !g.over && g.danger == 0.0
+}
+
+test "a new best score is kept, a lower one is not" {
+    let g = playing(0)
+    g.score = 51
+    g.end()
+    assert g.new_best && g.save.best == 51
+    let low = playing(0)
+    low.score = 50
+    low.end()
+    assert !low.new_best && low.save.best == 50
+    assert !low.drop()
+}
+
+// ---------- pausing ----------
+
+test "the jar stands still while the sheet is open" {
+    let g = playing(3)
+    let id = place(mut g, 2, 300.0, 500.0)
+    g.open_sheet()
+    for _ in 0..60 { g.frame(0.016) }
+    let .Some(b) = g.world.body(id) else { assert false; return }
+    assert b.y == 500.0
+    g.hud.sheet.leave(g.ui_now, g.sheet_travel(), 0.0)
+    for _ in 0..60 { g.frame(0.016) }
+    let .Some(after) = g.world.body(id) else { assert false; return }
+    assert after.y > 600.0
+}
+
+test "the same second passes at any frame rate" {
+    let fast = playing(0)
+    let slow = playing(0)
+    let a = place(mut fast, 2, 300.0, 300.0)
+    let b = place(mut slow, 2, 300.0, 300.0)
+    for _ in 0..60 { fast.frame(0.008333333333333333) }
+    for _ in 0..10 { slow.frame(0.05) }
+    let .Some(p) = fast.world.body(a) else { assert false; return }
+    let .Some(q) = slow.world.body(b) else { assert false; return }
+    assert std.f32.abs(p.y - q.y) < 12.0
+    assert p.y > 420.0
+}
+
+test "restarting empties the jar and keeps the save" {
+    let g = overfull()
+    seconds(mut g, 4.0)
+    assert g.over
+    g.restart()
+    assert !g.over && g.desserts.is_empty() && g.world.body_count() == 0 && g.score == 0
+    assert g.save.best == 60 && g.save.coins == 3
+    assert g.drop()
+}
+
+// ---------- sharing ----------
+
+test "the share text says how it went" {
+    let g = playing(0)
+    let _ = stand(mut g, 7, 300.0)
+    g.score = 1234567
+    assert g.share_text() == "🍰 I scored 1,234,567 in Dessert Drop and baked a Strawberry cake. Think you can beat it?"
+    g.end()
+    assert g.share_text() == "🍰 New high score in Dessert Drop: 1,234,567! I baked all the way up to a Strawberry cake. Think you can beat it?"
+}

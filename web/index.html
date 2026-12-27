@@ -777,15 +777,15 @@ function setProgress(done, total) {
 
 function showError(err) {
 	console.error(err);
+	document.body.append(overlay); // it has been taken out if the game was already running
 	document.getElementById('status-notice').textContent = (err && err.message) || String(err || 'An unknown error occurred.');
 	overlay.classList.remove('done');
 	overlay.classList.add('error');
-	document.body.append(overlay); // it has been taken out if the game was already running
 }
 
 function stopped(err) {
-	document.getElementById('status-problem').textContent = 'The game had to stop. Your coins and best score are safe.';
 	showError(err);
+	document.getElementById('status-problem').textContent = 'The game had to stop. Your coins and best score are safe.';
 }
 
 function ready() {

@@ -37,6 +37,7 @@ priv fn sound_file(s: Sound) -> u64 {
 }
 
 /// Picks takes so the same one never plays twice running.
+@derive(Copy)
 pub struct Takes { last: [u64; 3] }
 
 pub fn Takes.new() -> Takes { Takes { last: [3, 3, 3] } }

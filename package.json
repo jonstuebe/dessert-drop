@@ -3,6 +3,8 @@
 	"private": true,
 	"scripts": {
 		"build": "node tools/build_web.mjs",
+		"test": "cd blood && blood check && blood test",
+		"test:web": "node tools/test_web.mjs",
 		"preview": "wrangler dev",
 		"deploy": "wrangler deploy",
 		"deploy:preview": "wrangler preview"

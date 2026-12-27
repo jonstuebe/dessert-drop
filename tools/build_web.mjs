@@ -81,7 +81,7 @@ function isPinned(blood) {
 
 async function compile(output) {
 	let blood = process.env.BLOOD || 'blood';
-	if (!isPinned(blood)) blood = path.join(await fetched('blood', 'bin/blood').catch(() => fetched('blood', 'blood')), 'bin/blood');
+	if (!isPinned(blood)) blood = path.join(await fetched('blood', 'blood'), 'blood');
 	const env = { ...process.env };
 	if (!env.BLOOD_WASM_LD) {
 		const bin = path.join(await fetched('wasi-sdk', 'bin/wasm-ld'), 'bin');
