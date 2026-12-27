@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Plays the same drops in Godot (headless) and in blood/physics (wasm) and compares them.
+// Plays the same drops in Godot (headless) and in blood/physics (wasm) and compares them. Godot has the
+// outlines as drawn, blood the smoothed ones (see gen_physics_shapes.py), so expect piles to differ a little.
 //
 //   tools/compare_physics/build.sh /tmp/sim.wasm
 //   node tools/compare_physics/compare.mjs /tmp/sim.wasm --project DIR   # both engines
@@ -79,11 +80,11 @@ scenarios.push({ name: "tall stack", steps: 1200, spawns: [[0, 7, 360, 1100, 0, 
 
 // ---------- measures ----------
 let shapes = null;
-function pieces(tier, [x, y, a]) {
+function pieces(tier, [x, y, a], who) {
   const c = Math.cos(a), s = Math.sin(a);
   const t = shapes[tier];
   if (t.circle) return [{ x, y, r: t.circle }];
-  return t.hulls.map((h) => ({ pts: h.map(([px, py]) => [x + c * px - s * py, y + s * px + c * py]) }));
+  return (who === "godot" ? t.drawn : t.hulls).map((h) => ({ pts: h.map(([px, py]) => [x + c * px - s * py, y + s * px + c * py]) }));
 }
 const span = (p, nx, ny) => {
   if (p.r) { const d = p.x * nx + p.y * ny; return [d - p.r, d + p.r]; }
@@ -106,9 +107,9 @@ function depth(p, q) {
   return best;
 }
 const mass = (t) => Math.max(1, shapes[t].w * shapes[t].h / 1000);
-function measure(run, sc) {
+function measure(run, sc, who) {
   const last = run.states.at(-1), tiers = sc.spawns.map((s) => s[1]);
-  const placed = last.map((b, i) => pieces(tiers[i], b));
+  const placed = last.map((b, i) => pieces(tiers[i], b, who));
   const floorPiece = { pts: [[-100, FLOOR], [900, FLOOR], [900, FLOOR + 80], [-100, FLOOR + 80]] };
   let overlap = 0;
   for (let i = 0; i < placed.length; i++) for (const p of placed[i]) {
@@ -134,7 +135,7 @@ const f = (x, d = 2) => x.toFixed(d).padStart(9);
 // ---------- bench ----------
 function bench() {
   console.log("wasm step times under node, 40 bodies dropped one per 10 steps, 3000 steps each");
-  for (const [name, tiers] of [["mixed 0-4", [0, 1, 2, 3, 4]], ["all chips (3 hulls)", [1]], ["all cupcakes (10 hulls)", [4]], ["cakes 7-8 (14-16 hulls)", [7, 8]]]) {
+  for (const [name, tiers] of [["mixed 0-4", [0, 1, 2, 3, 4]], ["all chips", [1]], ["all cupcakes", [4]], ["cakes 7-8", [7, 8]]]) {
     const sc = { steps: 3000, spawns: drops(9, 40, tiers, 10) };
     runBlood(sc);
     const { times, states } = runBlood(sc);
@@ -227,7 +228,7 @@ console.log("One dessert               first hit   bounce px   rest y        set
 scenarios.forEach((sc, i) => {
   if (sc.spawns.length > 1) return;
   const g = godot[i], b = runBlood(sc);
-  const G = measure(g, sc), B = measure(b, sc);
+  const G = measure(g, sc, "godot"), B = measure(b, sc, "blood");
   const diff = Math.max(...b.states.map((s, k) => Math.hypot(s[0][0] - g.states[k][0][0], s[0][1] - g.states[k][0][1])));
   console.log(`${sc.name.padEnd(18)} godot ${f(g.events[0][0], 0)}   ${f(bounce(g))}   ${f(g.states.at(-1)[0][1])}   ${f(G.settle)}`);
   console.log(`${"".padEnd(18)} blood ${f(b.events[0][0], 0)}   ${f(bounce(b))}   ${f(b.states.at(-1)[0][1])}   ${f(B.settle)}   ${f(diff)}`);
@@ -238,7 +239,7 @@ scenarios.forEach((sc, i) => {
   if (sc.spawns.length === 1) return;
   const b = runBlood(sc);
   for (const [who, run] of [["godot", godot[i]], ["blood", b]]) {
-    const m = measure(run, sc);
+    const m = measure(run, sc, who);
     // Godot tells both bodies of a pair, blood tells once
     const begins = run.events.filter((e) => who === "blood" || e[2] < e[1]).length;
     console.log(`${(who === "godot" ? sc.name : "").padEnd(20)} ${who} ${f(m.top, 1)}   ${f(m.overlap)}   ${f(m.energy, 3)}   ${f(m.settle)}   ${String(m.asleep).padStart(3)}/${sc.spawns.length}   ${begins}`);
