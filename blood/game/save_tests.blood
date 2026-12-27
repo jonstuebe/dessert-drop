@@ -69,3 +69,31 @@ test "once a jar is underway, a late import takes nothing away" {
     assert g.import_save("[player]\n\nbest=900\nreached=6\ncoins=0\nearned_once=true\n")
     assert g.save == Save { best: 900, reached: 6, coins: 3, earned_once: true }
 }
+
+test "another tab's save brings its coins, spent or earned, and the higher records" {
+    let g = Game.new(1, .Some(Save { best: 500, reached: 4, coins: 9, earned_once: true }))
+    g.events.clear()
+    g.sync_save("[player]\n\nbest=5000\nreached=6\ncoins=2\nearned_once=true\n")
+    assert g.save == Save { best: 5000, reached: 6, coins: 2, earned_once: true }
+    assert g.hud.coins_shown == 2
+    // nothing to add, so nothing to store: two tabs must not answer each other for ever
+    assert count_events(g, EV_SAVE) == 0
+    g.sync_save("[player]\n\nbest=40\nreached=3\ncoins=12\nearned_once=true\n")
+    assert g.save == Save { best: 5000, reached: 6, coins: 12, earned_once: true }
+    assert count_events(g, EV_SAVE) == 1
+    assert std.text.from_utf8_lossy(g.events.text.view_of()) == g.save.encode()
+    g.sync_save("junk")
+    assert g.save.coins == 12
+}
+
+test "a perk the other tab's spending made too dear is put away" {
+    let g = playing(3)
+    let _ = stand(mut g, 2, 200.0)
+    g.start_perk(.Upgrade)
+    g.sync_save("[player]\n\nbest=0\nreached=3\ncoins=3\nearned_once=true\n")
+    assert g.mode == .Some(.Upgrade)
+    g.sync_save("[player]\n\nbest=0\nreached=3\ncoins=2\nearned_once=true\n")
+    assert g.mode is .None && g.preview is .Some(_)
+    assert !g.use_perk_at(200.0, JAR_BOTTOM - 40.0)
+    assert g.save.coins == 2
+}

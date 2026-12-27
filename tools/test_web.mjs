@@ -2,7 +2,8 @@
 //
 //   node tools/test_web.mjs [--old DIR] [--shots DIR] [--only NAME]
 //
-// --old DIR    also upgrade a player from the Godot build in DIR (service worker and save)
+// --old DIR    also upgrade a player from the Godot build in DIR (service worker and save);
+//              README.md says how to make one
 // --shots DIR  save screenshots there
 // CHROME names another browser. It always runs with a throwaway profile.
 
@@ -21,6 +22,7 @@ const SHOTS = option('--shots');
 const ONLY = option('--only');
 const CHROME = process.env.CHROME
 	|| (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
+const CHECK_MS = 4 * 60 * 1000; // a check that takes longer has failed
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, mobile: true };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -33,13 +35,16 @@ async function serve(dir) {
 	const server = http.createServer((req, res) => {
 		const name = new URL(req.url, 'http://x').pathname;
 		const file = path.join(site.dir, name === '/' ? 'index.html' : name);
+		const type = { 'content-type': TYPES[path.extname(file).slice(1)] || 'application/octet-stream', 'cache-control': 'no-cache' };
 		if (!site.up) {
 			req.socket.destroy();
-		} else if (!fs.existsSync(file)) {
-			res.writeHead(404).end();
+		} else if (fs.existsSync(file)) {
+			res.writeHead(200, type).end(fs.readFileSync(file));
+		} else if (fs.existsSync(`${file}.gz`)) {
+			// Godot's index.wasm was stored and sent gzipped
+			res.writeHead(200, { ...type, 'content-encoding': 'gzip' }).end(fs.readFileSync(`${file}.gz`));
 		} else {
-			res.writeHead(200, { 'content-type': TYPES[path.extname(file).slice(1)] || 'application/octet-stream', 'cache-control': 'no-cache' });
-			res.end(fs.readFileSync(file));
+			res.writeHead(404).end();
 		}
 	});
 	await new Promise((done) => server.listen(0, '127.0.0.1', done));
@@ -61,9 +66,18 @@ async function openBrowser() {
 	const port = fs.readFileSync(portFile, 'utf8').split('\n')[0];
 	return {
 		port,
+		/** Resets the GPU, as a driver crash or a phone short of memory does. */
+		crashGpu: async () => {
+			const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+			const socket = new WebSocket(webSocketDebuggerUrl);
+			await new Promise((done) => { socket.onopen = done; });
+			socket.send(JSON.stringify({ id: 1, method: 'Browser.crashGpuProcess' }));
+			await sleep(500);
+			socket.close();
+		},
 		close: async () => {
 			const gone = new Promise((done) => proc.on('exit', done));
-			proc.kill();
+			proc.kill('SIGKILL');
 			await gone;
 			fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 		},
@@ -171,12 +185,24 @@ const at = (x, y) => [x * SCALE, (y + TOP) * SCALE];
 const GOT_IT = [195, 801];
 
 async function ready(page, minutes = 1) {
+	// not the blank page before it, which has no #status either
+	await page.until(`document.getElementById('canvas')`, minutes * 60000);
 	await page.until(`!document.getElementById('status') || document.getElementById('status').classList.contains('error')`, minutes * 60000);
 	assert.equal(await page.eval(`document.querySelector('#status.error #status-notice')?.textContent ?? ''`), '');
 	await page.eval(`document.getElementById('install')?.remove()`);
 }
 
-/** Opens the build with \`save\` already stored. */
+/** A copy of the build that differs from it as `change(dir)` makes it, with a service worker of its own version. */
+function variant(version, change) {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dessert-drop-build-'));
+	fs.cpSync(BUILD, dir, { recursive: true });
+	const worker = path.join(dir, 'index.service.worker.js');
+	fs.writeFileSync(worker, fs.readFileSync(worker, 'utf8').replace(/VERSION = '\w+'/, `VERSION = '${version}'`));
+	change(dir);
+	return dir;
+}
+
+/** Opens the build with `save` already stored. */
 async function playing(browser, site, save) {
 	const page = await openPage(browser, `${site.url}og.png`);
 	await sleep(200);
@@ -248,14 +274,20 @@ const checks = {
 		await skip(page, 1.5);
 
 		// Upgrade
+		// (with the clock stopped, so that no chance merge scores in between)
+		await page.eval('window.raf = requestAnimationFrame; window.requestAnimationFrame = (f) => { window.held = f; return 0; }; new Promise((done) => { setTimeout(() => done(0), 100); })');
 		before = await look(page);
 		const small = before.desserts.reduce((a, b) => (b.tier < a.tier ? b : a));
+		const redraw = () => page.eval('dessertDrop.game.x.game_frame(dessertDrop.game.h, 0)');
 		await page.tap(...at(560, 1374));
+		await redraw();
 		assert((await look(page)).texts.includes('Tap a dessert to upgrade it'));
 		await page.tap(...at(small.x, small.y));
+		await redraw();
 		now = await look(page);
 		assert.equal(now.coins, before.coins - 3);
 		assert.equal(now.score, before.score);
+		await page.eval('window.requestAnimationFrame = window.raf; requestAnimationFrame(window.held); 0');
 		await skip(page, 2);
 
 		// Sweep
@@ -341,6 +373,33 @@ const checks = {
 		await page.until('window.dessertDrop');
 		await ready(page);
 		assert.equal((await look(page)).coins, 0);
+
+		// a save damaged beyond reading: the old one beats starting over
+		await page.eval(`localStorage.setItem('dd-save', 'junk')`);
+		await page.go(`${site.url}index.html?junk`);
+		await page.until('window.dessertDrop');
+		await ready(page);
+		assert.equal(await saved(page), encode({ best: 1235, reached: 7, coins: 4, earned: true }));
+
+		// no room to store it: look again next time
+		await page.eval(`localStorage.clear()`);
+		const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+			const { setItem } = Storage.prototype;
+			Storage.prototype.setItem = function (key, value) {
+				if (key === 'dd-save') throw new DOMException('full', 'QuotaExceededError');
+				setItem.call(this, key, value);
+			};
+		})()` });
+		await page.go(`${site.url}index.html?full`);
+		await page.until('window.dessertDrop');
+		await ready(page);
+		assert.equal((await look(page)).best, 1235);
+		await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+		await page.go(`${site.url}index.html?room`);
+		await page.until('window.dessertDrop');
+		await ready(page);
+		assert.equal((await look(page)).best, 1235);
+		assert.match(await saved(page), /best=1235/);
 		assert.deepEqual(page.errors, []);
 		page.close();
 	},
@@ -350,9 +409,17 @@ const checks = {
 		await sleep(200);
 		await page.eval(`localStorage.clear(); new Promise((done) => { indexedDB.deleteDatabase('/userfs').onsuccess = done; })`);
 		page.errors.length = 0;
+		// the loading bar only ever moves forward
+		const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.bar = [];
+			new MutationObserver(() => { const p = document.getElementById('status-pct'); p && window.bar.push(parseInt(p.textContent, 10)); })
+				.observe(document, { subtree: true, childList: true, characterData: true });` });
 		await page.go(`${site.url}index.html`);
 		await page.until('window.dessertDrop');
 		await ready(page);
+		await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+		const bar = (await page.eval('window.bar')).filter((n) => !Number.isNaN(n));
+		assert(bar.length > 5 && bar.includes(100), `the bar showed ${bar}`);
+		assert.deepEqual(bar, bar.toSorted((x, y) => x - y));
 		await skip(page, 1.5);
 		assert((await look(page)).texts.includes('A welcome gift: 3 coins'));
 		assert.equal((await look(page)).coins, 3);
@@ -373,6 +440,127 @@ const checks = {
 		page.close();
 	},
 
+	async 'crash at start'(browser, site) {
+		const page = await openPage(browser, `${site.url}og.png`);
+		// the first frame traps, inside the module, before start() is done
+		const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+			const { instantiate } = WebAssembly;
+			WebAssembly.instantiate = async (...args) => {
+				const { exports } = (await instantiate.apply(WebAssembly, args)).instance;
+				return { instance: { exports: { ...exports, game_frame: () => exports.game_frame(12345n, 0) } } };
+			};
+		})()` });
+		await page.go(`${site.url}index.html`);
+		await page.until(`document.querySelector('#status.error')`);
+		await sleep(1500); // the preloader takes 0.6 s to go
+		assert(await page.eval(`(() => { const s = document.querySelector('#status.error'); return s && !s.classList.contains('done') && getComputedStyle(s).opacity === '1'; })()`),
+			'the error must stay up');
+		assert.match(await page.eval(`document.getElementById('status').innerText`), /The game had to stop[^]*trap \d+/);
+		await page.shot('crash-at-start');
+		await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+		await page.eval(`window.before = true; document.getElementById('status-retry').click()`);
+		await page.until('!window.before && window.dessertDrop', 20000);
+		await ready(page);
+		page.close();
+	},
+
+	async 'broken release'(browser, site) {
+		const broken = variant('broken', (dir) => fs.writeFileSync(path.join(dir, 'host.js'), `throw new Error('broken release');`));
+		site.dir = broken;
+		const page = await openPage(browser, `${site.url}index.html`);
+		await page.until(`document.querySelector('#status.error')`);
+		await page.eval('navigator.serviceWorker.ready.then(() => true)');
+		await page.go(`${site.url}index.html?2`); // now from the broken copy it kept
+		await page.until(`document.querySelector('#status.error') && navigator.serviceWorker.controller`);
+		site.dir = BUILD;
+		await page.eval(`document.getElementById('status-retry').click()`);
+		await page.until('window.dessertDrop', 12000);
+		await ready(page);
+		fs.rmSync(broken, { recursive: true });
+		page.close();
+	},
+
+	async 'GPU reset'(browser, site) {
+		const page = await playing(browser, site, { best: 40, reached: 3, coins: 20, earned: true });
+		await skip(page, 2);
+		const screen = async () => (await page.send('Page.captureScreenshot', { format: 'png' })).data;
+		const before = await screen();
+		await page.eval(`window.restored = 0; document.getElementById('canvas').addEventListener('contextrestored', () => { window.restored++; })`);
+		await browser.crashGpu();
+		await page.until('window.restored', 20000);
+		await sleep(1000);
+		const after = await screen();
+		await page.shot('gpu-reset');
+		// mean difference per colour channel, of 255
+		const difference = await page.eval(`(async () => {
+			const pixels = async (data) => {
+				const img = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob());
+				const c = new OffscreenCanvas(img.width, img.height).getContext('2d', { willReadFrequently: true });
+				c.drawImage(img, 0, 0);
+				return c.getImageData(0, 0, img.width, img.height).data;
+			};
+			const [a, b] = [await pixels(${JSON.stringify(before)}), await pixels(${JSON.stringify(after)})];
+			return a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
+		})()`);
+		assert(difference < 5, `the picture changed by ${difference}`);
+		assert(await page.eval(`dessertDrop.painter.vignette.getContext('2d').getImageData(0, 0, 1, 1).data[3] > 0`), 'the red glow must be redrawn too');
+		page.close();
+	},
+
+	async 'two tabs'(browser, site) {
+		const a = await playing(browser, site, { best: 40, reached: 3, coins: 20, earned: true });
+		const b = await openPage(browser, `${site.url}index.html`);
+		await b.until('window.dessertDrop');
+		await ready(b);
+		// one tab has a great game...
+		await a.eval(`localStorage.setItem('dd-save', ${JSON.stringify(encode({ best: 5000, reached: 6, coins: 30, earned: true }))})`);
+		await b.until(`dessertDrop.game.read(0) && localStorage.getItem('dd-save').includes('best=5000')`);
+		await sleep(300);
+		// ...then the other, open since before, spends a coin on Pop
+		const spend = async (page) => {
+			await page.send('Page.bringToFront');
+			await drop(page, 360);
+			await skip(page, 2);
+			const { desserts } = await look(page);
+			await page.tap(...at(352, 1374));
+			await page.tap(...at(desserts[0].x, desserts[0].y));
+		};
+		await spend(b);
+		assert.equal(await saved(b), encode({ best: 5000, reached: 6, coins: 29, earned: true }));
+		// and the first must not bring the coin back: it starts from the 29 left
+		await sleep(300);
+		await spend(a);
+		assert.equal(await saved(a), encode({ best: 5000, reached: 6, coins: 28, earned: true }));
+		const now = await look(a);
+		assert.deepEqual([now.best, now.coins], [5000, 28]);
+		a.close();
+		b.close();
+	},
+
+	async mouse(browser, site) {
+		const page = await playing(browser, site, { best: 40, reached: 3, coins: 20, earned: true });
+		await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+		const [x, y] = at(360, 700);
+		const mouse = (type, button, buttons) => page.send('Input.dispatchMouseEvent', { type, x, y, button, buttons, clickCount: 1 });
+		await mouse('mousePressed', 'left', 1);
+		await mouse('mousePressed', 'right', 3);
+		await sleep(100);
+		assert.equal((await look(page)).desserts.length, 0);
+		await mouse('mouseReleased', 'left', 2);
+		await sleep(100);
+		assert.equal((await look(page)).desserts.length, 1, 'letting go of the left button drops, whatever the right one does');
+		await mouse('mouseReleased', 'right', 0);
+		await skip(page, 1);
+		assert.equal((await look(page)).desserts.length, 1);
+
+		// a screen of another density, with no resize to say so
+		await page.eval(`Object.defineProperty(window, 'devicePixelRatio', { value: 1, configurable: true }); 0`);
+		await sleep(200);
+		assert.equal(await page.eval(`document.getElementById('canvas').width`), PHONE.width);
+		assert.deepEqual(page.errors, []);
+		page.close();
+	},
+
 	async offline(browser, site) {
 		const page = await playing(browser, site, { best: 1, reached: 3, coins: 1, earned: true });
 		await page.eval('navigator.serviceWorker.ready.then(() => true)');
@@ -389,7 +577,7 @@ const checks = {
 	},
 
 	async upgrade(browser) {
-		if (!OLD) return 'skipped: give the Godot build with --old DIR';
+		if (!OLD) return 'NOT RUN';
 		const site = await serve(OLD);
 		const page = await openPage(browser, `${site.url}index.html`);
 		await ready(page);
@@ -434,11 +622,8 @@ const checks = {
 		await page.shot('upgraded');
 
 		// and again, from this worker to the next, which is still installing when the game is up
-		const next = fs.mkdtempSync(path.join(os.tmpdir(), 'dessert-drop-next-'));
-		fs.cpSync(BUILD, next, { recursive: true });
-		const worker = path.join(next, 'index.service.worker.js');
-		fs.writeFileSync(worker, fs.readFileSync(worker, 'utf8').replace(/VERSION = '\w+'/, `VERSION = 'next'`)
-			+ `self.addEventListener('install', (e) => e.waitUntil(new Promise((done) => setTimeout(done, 3000))));`);
+		const next = variant('next', (dir) => fs.appendFileSync(path.join(dir, 'index.service.worker.js'),
+			`self.addEventListener('install', (e) => e.waitUntil(new Promise((done) => setTimeout(done, 3000))));`));
 		site.dir = next;
 		// Safari looks for the update as the page loads, Chrome a little later: make it look at once
 		await page.send('Page.addScriptToEvaluateOnNewDocument', { source: 'navigator.serviceWorker.getRegistration().then((reg) => reg.update())' });
@@ -456,20 +641,38 @@ const checks = {
 };
 
 // Each check has its own server and browser, so they run side by side.
-const failures = await Promise.all(Object.entries(checks).filter(([name]) => !ONLY || name === ONLY).map(async ([name, check]) => {
+const results = await Promise.all(Object.entries(checks).filter(([name]) => !ONLY || name === ONLY).map(async ([name, check]) => {
 	const site = await serve(BUILD);
-	const browser = await openBrowser();
 	const start = Date.now();
+	let browser;
+	let timer;
 	try {
-		const note = await check(browser, site);
-		console.log(`${note ? '-' : 'ok'}  ${name}  ${note ?? `${((Date.now() - start) / 1000).toFixed(1)} s`}`);
-		return 0;
+		browser = await openBrowser();
+		const late = new Promise((_, fail) => {
+			timer = setTimeout(() => fail(new Error(`Not done after ${CHECK_MS / 1000} s`)), CHECK_MS);
+		});
+		if (await Promise.race([check(browser, site), late])) {
+			return 'not run';
+		}
+		console.log(`ok  ${name}  ${((Date.now() - start) / 1000).toFixed(1)} s`);
+		return 'ok';
 	} catch (err) {
 		console.log(`FAILED  ${name}\n${err.stack}`);
-		return 1;
+		return 'failed';
 	} finally {
+		clearTimeout(timer);
 		site.close();
-		await browser.close();
+		await browser?.close();
 	}
 }));
-process.exit(failures.includes(1) ? 1 : 0);
+const count = (what) => results.filter((r) => r === what).length;
+console.log(`\n${count('ok')} ok, ${count('failed')} failed, ${count('not run')} not run`);
+if (count('not run')) {
+	console.log(`
+************************************************************************
+  NOT TESTED: the upgrade from the Godot version.
+  Players still have it installed. Before a release, run this again with
+  --old DIR, where DIR is an export of it (see "Test" in README.md).
+************************************************************************`);
+}
+process.exit(count('failed') || !results.length ? 1 : 0);

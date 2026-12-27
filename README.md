@@ -39,8 +39,18 @@ npm test                          # type-check and unit tests; needs `blood` 0.0
 npm run build && npm run test:web # plays the built game in headless Chrome
 ```
 
-`npm run test:web -- --shots DIR` keeps screenshots, and `--old DIR` also upgrades a player from an
-export of the Godot version in DIR.
+`npm run test:web -- --shots DIR` keeps screenshots.
+
+Before a release, also test the upgrade from the Godot version, which players still have installed.
+It needs an export of that version, from its last commit; this tree can no longer make one. With
+Godot 4.7.2 and its web export templates installed:
+
+```sh
+git worktree add ../dessert-drop-godot ef6a895
+(cd ../dessert-drop-godot && npm run build)
+npm run test:web -- --old ../dessert-drop-godot/export/web
+git worktree remove --force ../dessert-drop-godot
+```
 
 ## Assets
 
@@ -57,4 +67,5 @@ python3 tools/gen_og.py              # link-preview options in export/og; the ch
 ## Saves
 
 The save is the text in `localStorage["dd-save"]`. For players of the older version,
-`readGodotSave` in `web/host.js` also takes over the Godot game's save from IndexedDB, once.
+`readGodotSave` in `web/host.js` also takes over the Godot game's save from IndexedDB, once. Tabs
+follow each other's saves: the newest coins, the highest best score and dessert.

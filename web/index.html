@@ -318,6 +318,10 @@ body {
 	box-shadow: 0 2px 0 var(--accent-dark);
 }
 
+#status-retry:disabled {
+	opacity: 0.7;
+}
+
 /* ---------- "add to home screen" sheet ---------- */
 
 #install {
@@ -764,10 +768,40 @@ const fill = document.getElementById('status-fill');
 const text = document.getElementById('status-text');
 const pctLabel = document.getElementById('status-pct');
 
-document.getElementById('status-retry').addEventListener('click', () => window.location.reload());
+// "Try again": the kept copy of the game may be the broken one, so look for a newer version first and
+// start that if there is one. The worker reloads the page itself; if it cannot, we do.
+const RETRY_MS = 15000;
+const retryBtn = document.getElementById('status-retry');
+retryBtn.addEventListener('click', async () => {
+	const reload = () => window.location.reload();
+	retryBtn.disabled = true;
+	setTimeout(reload, RETRY_MS);
+	try {
+		const reg = await navigator.serviceWorker.getRegistration();
+		await reg.update();
+		const worker = reg.installing || reg.waiting;
+		if (!worker) {
+			reload();
+			return;
+		}
+		const go = () => {
+			if (worker.state === 'redundant') {
+				reload(); // it could not be downloaded
+			} else if (worker.state !== 'installing') {
+				worker.removeEventListener('statechange', go);
+				navigator.serviceWorker.addEventListener('controllerchange', () => setTimeout(reload, 1500));
+				worker.postMessage('update');
+			}
+		};
+		worker.addEventListener('statechange', go);
+		go();
+	} catch (err) {
+		reload(); // offline, or no service worker here
+	}
+});
 
-function setProgress(done, total) {
-	const pct = Math.min(100, Math.floor((done / total) * 100));
+function setProgress(part) {
+	const pct = Math.min(100, Math.floor(part * 100));
 	track.classList.remove('indeterminate');
 	fill.style.width = pct + '%';
 	track.setAttribute('aria-valuenow', String(pct));
@@ -792,6 +826,9 @@ function ready() {
 	text.textContent = 'Ready!';
 	// let the first frames draw underneath, then fade the preloader out
 	requestAnimationFrame(() => requestAnimationFrame(() => {
+		if (overlay.classList.contains('error')) {
+			return; // it stopped before it got going: the error stays
+		}
 		overlay.classList.add('done');
 		setTimeout(() => overlay.classList.contains('done') && overlay.remove(), 600);
 		window.dispatchEvent(new Event('dessertdrop:ready'));

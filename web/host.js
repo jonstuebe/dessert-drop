@@ -26,7 +26,11 @@ function stored(key) {
 
 function store(key, value) {
 	try {
-		window.localStorage.setItem(key, value);
+		if (value === null) {
+			window.localStorage.removeItem(key);
+		} else {
+			window.localStorage.setItem(key, value);
+		}
 	} catch (e) {
 		// blocked or full: nothing more to do
 	}
@@ -101,6 +105,11 @@ class Painter {
 		this.bitmaps = new Map();
 		this.pixels = 0;
 		this.vignette = makeVignette();
+		// The browser can reset the GPU under us, which wipes every canvas, the stored ones too.
+		canvas.addEventListener('contextrestored', () => {
+			this.forget();
+			this.vignette = makeVignette();
+		});
 	}
 
 	resize(w, h, dpr) {
@@ -619,13 +628,18 @@ function glyphWidths(ctx) {
 	return widths;
 }
 
-// Loads everything and starts playing on `canvas`. `progress(done, total)` counts files;
-// `failed(error)` is called if the game stops later on.
+// Loads everything and starts playing on `canvas`. `progress(part)` goes from 0 to 1;
+// `failed(error)` is called if the game stops, now or later on.
 export async function start(canvas, progress, failed) {
+	// The game names its art and sounds, so only the first few files are known up front: they take
+	// the first part of the bar, whatever their number.
+	const FIRST = 3;
+	const FIRST_PART = 0.3;
 	let done = 0;
-	let total = 3;
+	let rest = 0;
 	const step = (value) => {
-		progress(++done, total);
+		done += 1;
+		progress(rest ? FIRST_PART + (1 - FIRST_PART) * (done - FIRST) / rest : FIRST_PART * done / FIRST);
 		return value;
 	};
 	const font = async (name, url, weight) => {
@@ -640,7 +654,7 @@ export async function start(canvas, progress, failed) {
 	]);
 	const x = module.instance.exports;
 	const list = assetList(x);
-	total += list.art.length + list.sfx.length;
+	rest = list.art.length + list.sfx.length;
 	const [images, sounds] = await Promise.all([
 		Promise.all(list.art.map((f) => picture(f + '.svg').then(step))),
 		Promise.all(list.sfx.map((f) => fetched(f + '.wav').then((r) => r.arrayBuffer()).then(step))),
@@ -659,7 +673,8 @@ export async function start(canvas, progress, failed) {
 		}
 	};
 
-	const game = new Game(x, crypto.getRandomValues(new Uint32Array(1))[0], stored(SAVE_KEY) || '');
+	let kept = stored(SAVE_KEY); // the save as this tab last read or wrote it
+	const game = new Game(x, crypto.getRandomValues(new Uint32Array(1))[0], kept || '');
 	const painter = new Painter(canvas, images);
 	const speaker = new Speaker(sounds);
 	game.withBytes(glyphWidths(painter.ctx), (p, n) => x.game_metrics(game.h, p, n));
@@ -696,7 +711,8 @@ export async function start(canvas, progress, failed) {
 				i += 3;
 				break;
 			case 2:
-				store(SAVE_KEY, slice(text, ops[i], ops[i + 1]));
+				kept = slice(text, ops[i], ops[i + 1]);
+				store(SAVE_KEY, kept);
 				i += 2;
 				break;
 			case 3:
@@ -722,24 +738,42 @@ export async function start(canvas, progress, failed) {
 		}
 	}
 
+	// ---- another tab's progress ----
+	const sync = () => guard(() => {
+		const text = stored(SAVE_KEY);
+		if (text && text !== kept) {
+			kept = text;
+			game.withBytes(encoder.encode(text), (p, n) => x.game_sync(game.h, p, n));
+			events();
+		}
+	});
+
 	// ---- the old save ----
+	// a save that cannot be read is as good as none: the old one is better than starting over
+	if (!game.withBytes(encoder.encode(kept || ''), (p, n) => x.game_can_read(p, n))) {
+		store(IMPORTED_KEY, null);
+	}
 	if (!stored(IMPORTED_KEY)) {
 		const importing = readGodotSave().then((text) => guard(() => {
 			if (text) {
 				game.withBytes(encoder.encode(text), (p, n) => x.game_import(game.h, p, n));
 			}
 			events();
-			store(IMPORTED_KEY, '1');
+			if (kept && stored(SAVE_KEY) === kept) {
+				store(IMPORTED_KEY, '1'); // only once our own copy is safe
+			}
 		}), () => {}); // could not look: try again next time
 		// usually instant; if it is slow, play on and take the save when it comes
 		await Promise.race([importing, new Promise((r) => setTimeout(r, 2000))]);
 	}
 
 	// ---- size ----
+	let ratio = 0;
 	function fit() {
 		const w = window.innerWidth;
 		const h = window.innerHeight;
-		painter.resize(w, h, Math.min(window.devicePixelRatio || 1, 3));
+		ratio = window.devicePixelRatio || 1;
+		painter.resize(w, h, Math.min(ratio, 3));
 		x.game_resize(game.h, w, h);
 	}
 	guard(fit);
@@ -760,6 +794,9 @@ export async function start(canvas, progress, failed) {
 			return;
 		}
 		guard(() => {
+			if ((window.devicePixelRatio || 1) !== ratio) {
+				fit(); // moved to another screen, which need not send a resize
+			}
 			x.game_frame(game.h, Math.max(now - last, 0) / 1000);
 			last = now;
 			events();
@@ -776,6 +813,13 @@ export async function start(canvas, progress, failed) {
 		if (document.hidden) {
 			pointer = null;
 			guard(() => x.game_pointer(game.h, 3, 0, 0, last / 1000, 0));
+		} else {
+			sync(); // a frozen page misses storage events
+		}
+	});
+	window.addEventListener('storage', (e) => {
+		if (e.key === SAVE_KEY) {
+			sync();
 		}
 	});
 
@@ -787,10 +831,7 @@ export async function start(canvas, progress, failed) {
 		x.game_pointer(game.h, kind, e.clientX - box.left, e.clientY - box.top, e.timeStamp / 1000, e.pointerType === 'mouse' ? 1 : 0);
 		events();
 	});
-	canvas.addEventListener('pointerdown', (e) => {
-		if (pointer !== null || (e.pointerType === 'mouse' && e.button !== 0)) {
-			return;
-		}
+	const press = (e) => {
 		speaker.wake();
 		pointer = e.pointerId;
 		try {
@@ -799,17 +840,30 @@ export async function start(canvas, progress, failed) {
 			// the pointer is already gone
 		}
 		send(0, e);
+	};
+	const release = (e) => {
+		speaker.wake();
+		pointer = null;
+		send(2, e);
+	};
+	const held = (e) => e.pointerType !== 'mouse' || (e.buttons & 1) !== 0;
+	canvas.addEventListener('pointerdown', (e) => {
+		if (pointer === null && held(e)) {
+			press(e);
+		}
 	});
 	canvas.addEventListener('pointermove', (e) => {
-		if (e.pointerId === pointer || (pointer === null && e.pointerType === 'mouse')) {
+		if (e.pointerId === pointer && !held(e)) {
+			release(e); // with another mouse button still down, letting go of the left one is a move
+		} else if (pointer === null && e.pointerType === 'mouse' && e.button === 0 && held(e)) {
+			press(e); // and so is pressing it
+		} else if (e.pointerId === pointer || (pointer === null && e.pointerType === 'mouse')) {
 			send(1, e);
 		}
 	});
 	canvas.addEventListener('pointerup', (e) => {
-		speaker.wake();
-		if (e.pointerId === pointer && !(e.pointerType === 'mouse' && e.button !== 0)) {
-			pointer = null;
-			send(2, e);
+		if (e.pointerId === pointer) {
+			release(e);
 		}
 	});
 	canvas.addEventListener('pointercancel', (e) => {

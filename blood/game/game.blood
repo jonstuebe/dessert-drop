@@ -225,6 +225,17 @@ pub fn Game.import_save(mut g: Game, text: str) -> bool {
     true
 }
 
+/// Another tab saved. Its coins are the newest, since coins are spent as well as earned; the records
+/// only go up, and are saved again if ours are the higher.
+pub fn Game.sync_save(mut g: Game, text: str) {
+    let .Some(theirs) = Save.parse(text) else { return }
+    g.save = g.save.merged(theirs)
+    g.save.coins = theirs.coins
+    g.hud.coins_shown = g.save.coins
+    if g.mode is .Some(p) && g.save.coins < p.cost() { g.cancel_perk() }
+    if g.save != theirs { g.write_save() }
+}
+
 pub fn Game.play(mut g: Game, s: Sound, pitch: f32, volume_db: f32) {
     let take = g.takes.next(s, mut g.rng)
     g.events.play(take, pitch, volume_db)

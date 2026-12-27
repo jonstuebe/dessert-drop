@@ -19,6 +19,16 @@ namespace game
     }
 }
 
+/// Whether this text is a save at all.
+@export("game_can_read") pub fn game_can_read(save: [u8]) -> u32 {
+    if Save.parse(std.text.from_utf8_lossy(save)) is .Some(_) { 1 } else { 0 }
+}
+
+/// Another tab stored this save.
+@export("game_sync") pub fn game_sync(h: u64, save: [u8]) {
+    std.hot.with_box_mut<Game, ()>(h) { mut g: Game => g.sync_save(std.text.from_utf8_lossy(save)) }
+}
+
 /// Character widths: see `Metrics`.
 @export("game_metrics") pub fn game_metrics(h: u64, widths: [f32]) {
     std.hot.with_box_mut<Game, ()>(h) { mut g: Game =>
