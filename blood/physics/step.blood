@@ -447,8 +447,10 @@ priv fn World.move_bodies(mut w: World, dt: f32) {
         b.vy = m.vy
         b.va = m.va
         if !b.asleep {
-            let dx = (m.vx + m.fx) * dt
-            let dy = (m.vy + m.fy) * dt
+            let push = (m.fx * m.fx + m.fy * m.fy).sqrt()
+            let k = if push > MAX_PUSH { MAX_PUSH / push } else { 1.0 }
+            let dx = (m.vx + m.fx * k) * dt
+            let dy = (m.vy + m.fy * k) * dt
             let t = w.clear_path(b.x, b.y, dx, dy)
             b.x += dx * t
             b.y += dy * t

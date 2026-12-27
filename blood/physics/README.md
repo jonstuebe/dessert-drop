@@ -43,6 +43,9 @@ and 303 after.
   from Godot 4.7's `godot_body_pair_2d.cpp`.
 - Touching bodies sleep and wake as a group. Removing or moving a body wakes what touched it.
 - A body's centre can never cross a static box, at any speed. Godot has no such guard.
+- An overlap pushes a body at most 24 px in one step (`MAX_PUSH`). Godot has no such limit, and a
+  merge in a tight pile could throw desserts hundreds of pixels, sometimes out of the jar. Velocities
+  are untouched, and the drops and piles compared below come out the same with and without it.
 - Results are repeatable, and native and wasm agree bit for bit. Godot's own piles differ between
   runs, so a pile can only be compared with Godot's on average.
 - `step` does not allocate once the world has held as many bodies and contacts as it will need.

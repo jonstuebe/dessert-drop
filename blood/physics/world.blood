@@ -77,6 +77,10 @@ priv const SLOP: f32 = 0.3
 priv const BIAS: f32 = 0.8
 /// Set in project.godot.
 priv const ITERATIONS: u64 = 24
+/// The fastest an overlap may push a body, in px/s: 24 px a step. Godot has no such limit, and there a
+/// merge in a tight pile could throw desserts hundreds of pixels in one step, even out of the jar.
+/// Only the way out of an overlap is limited, never a body's own velocity.
+priv const MAX_PUSH: f32 = 2880.0
 
 /// Second members of a pair below this are static boxes, the rest are bodies.
 priv const FIRST_BODY: u64 = 1024
