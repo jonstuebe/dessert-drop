@@ -48,6 +48,34 @@ priv fn touch(a: physics.BodyId, b: physics.BodyId) -> physics.Contact {
     }
 }
 
+/// The last save the game asked the host to store.
+priv fn stored(g: Game) -> Option<Save> {
+    let last: Option<Save> = .None
+    let i: u64 = 0
+    let text = g.events.text.view_of()
+    while i < g.events.ops.len() {
+        let at = g.events.ops[i]
+        if at == EV_SAVE {
+            let from = g.events.ops[i + 1].to_u64()
+            last = Save.parse(std.text.from_utf8_lossy(text[from..from + g.events.ops[i + 2].to_u64()]))
+        }
+        i += if at == EV_PLAY { 4 } else if at == EV_SAVE { 3 } else if at == EV_SHARE { 5 } else if at == EV_RUN_ACTIVE { 2 } else { 1 }
+    }
+    last
+}
+
+/// How often the landing sound was asked for.
+priv fn landings(g: Game) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < g.events.ops.len() {
+        let at = g.events.ops[i]
+        if at == EV_PLAY && g.events.ops[i + 1] >= 6.0 && g.events.ops[i + 1] <= 8.0 { n += 1 }
+        i += if at == EV_PLAY { 4 } else if at == EV_SAVE { 3 } else if at == EV_SHARE { 5 } else if at == EV_RUN_ACTIVE { 2 } else { 1 }
+    }
+    n
+}
+
 // ---------- merging ----------
 
 test "two of a kind that touch become one of the next kind between them" {
@@ -103,6 +131,37 @@ test "two wedding cakes vanish for 100 points" {
     assert g.desserts.is_empty()
     assert g.world.body_count() == 0
     assert g.score == 100
+}
+
+/// `b` still moving at 700 px/s after it hit `a`, which stood still.
+priv fn hard(a: physics.BodyId, b: physics.BodyId) -> physics.Contact {
+    physics.Contact { b_vy: 1500.0, b_vy_after: 700.0, ..touch(a, b) }
+}
+
+test "twins that hit hard land with one thud and one puff, then merge" {
+    let g = playing(0)
+    let a = place(mut g, 2, 300.0, 900.0)
+    let b = place(mut g, 2, 300.0, 790.0)
+    g.now += 0.5
+    let before = g.fx.bits.len()
+    g.touched(hard(a, b))
+    assert landings(g) == 1
+    assert g.fx.bits.len() > before
+    // only the older one hears of it; the newer announces the merge
+    assert g.desserts[0].wobble is .Squash { .. }
+    assert g.desserts[1].wobble is .Still
+    g.step()
+    assert tiers(g) == [3]
+}
+
+test "twins that meet gently make no sound" {
+    let g = playing(0)
+    let a = place(mut g, 2, 300.0, 900.0)
+    let b = place(mut g, 2, 300.0, 790.0)
+    g.now += 0.5
+    let before = g.fx.bits.len()
+    g.touched(touch(a, b))
+    assert landings(g) == 0 && g.fx.bits.len() == before
 }
 
 // ---------- scoring ----------
@@ -165,6 +224,13 @@ test "a new dessert unlocks its place on the ladder and is saved" {
     let .Some(t) = g.hud.toast else { assert false; return }
     assert t.title == "New dessert: Cupcake"
     assert t.sub == "Next up: Donut"
+}
+
+test "earned coins are saved at once" {
+    let g = playing(4)
+    bake(mut g, 7)
+    let .Some(s) = stored(g) else { assert false; return }
+    assert s.coins == 6
 }
 
 // ---------- dropping ----------
@@ -297,6 +363,77 @@ test "tapping a waiting perk again cancels it" {
     assert g.mode is .None && g.preview is .Some(_) && g.save.coins == 3
 }
 
+test "spent coins are saved at once" {
+    let g = playing(5)
+    let _ = stand(mut g, 1, 150.0)
+    g.start_perk(.Sweep)
+    let .Some(s) = stored(g) else { assert false; return }
+    assert s.coins == 3
+    let popping = playing(5)
+    let _ = stand(mut popping, 1, 150.0)
+    popping.start_perk(.Pop)
+    assert popping.use_perk_at(150.0, JAR_BOTTOM - 40.0)
+    let .Some(s) = stored(popping) else { assert false; return }
+    assert s.coins == 4
+}
+
+test "Upgrade unlocks the ladder and saves it" {
+    let g = Game.new(7, .Some(Save { reached: 4, coins: 3 }))
+    g.events.clear()
+    let _ = stand(mut g, 4, 300.0)
+    g.start_perk(.Upgrade)
+    assert g.use_perk_at(300.0, 1190.0)
+    assert g.save.reached == 5
+    let .Some(s) = stored(g) else { assert false; return }
+    assert s.reached == 5
+}
+
+test "a dessert waiting for the broom cannot be popped, swept again or merged" {
+    let g = playing(9)
+    let a = stand(mut g, 1, 150.0)
+    let b = stand(mut g, 1, 300.0)
+    g.start_perk(.Sweep)
+    assert g.desserts.all({ d => d.merging })
+    g.start_perk(.Sweep)
+    g.start_perk(.Pop)
+    assert g.save.coins == 7 && g.mode is .None
+    g.touched(touch(a, b))
+    assert g.touches.is_empty()
+    seconds(mut g, 0.2)
+    assert g.desserts.is_empty() && g.score == 0
+}
+
+test "a perk used just after a drop does not hold the hand longer than the drop would" {
+    let g = playing(3)
+    let _ = stand(mut g, 2, 200.0)
+    assert g.drop()
+    seconds(mut g, 0.3)
+    g.start_perk(.Pop)
+    assert g.use_perk_at(200.0, JAR_BOTTOM - 40.0)
+    seconds(mut g, 0.1)
+    assert !g.drop()
+    seconds(mut g, 0.04)
+    assert g.drop()
+    // and the perk's own end, now past, does not cut the new drop's wait short
+    seconds(mut g, 0.38)
+    assert !g.drop()
+}
+
+test "a second perk tapped while the hand rests does not leave it stuck" {
+    let g = playing(3)
+    let _ = stand(mut g, 2, 200.0)
+    let _ = stand(mut g, 3, 500.0)
+    g.start_perk(.Pop)
+    assert g.use_perk_at(200.0, JAR_BOTTOM - 40.0)
+    seconds(mut g, 0.1)
+    g.start_perk(.Pop)
+    seconds(mut g, 1.0)
+    assert g.preview is .None
+    g.cancel_perk()
+    assert g.preview is .Some(_)
+    assert g.drop()
+}
+
 // ---------- overflow ----------
 
 /// A column of wedding cakes whose top one rests above the line.
@@ -355,6 +492,51 @@ test "a new best score is kept, a lower one is not" {
     assert !low.drop()
 }
 
+test "the page hears when a jar is underway and when it is over" {
+    let g = playing(0)
+    let started: Vec<f32> = [EV_RUN_ACTIVE, 1.0]
+    let ended: Vec<f32> = [EV_RUN_ACTIVE, 0.0]
+    assert g.drop()
+    assert g.events.ops[0..2] == started.view_of()
+    g.events.clear()
+    seconds(mut g, 0.5)
+    assert g.drop()
+    assert count_events(g, EV_RUN_ACTIVE) == 0
+    g.events.clear()
+    g.end()
+    assert count_events(g, EV_RUN_ACTIVE) == 1
+    assert g.events.ops[g.events.ops.len() - 2..] == ended.view_of()
+    // and the same again in the next jar
+    g.restart()
+    g.events.clear()
+    assert g.drop()
+    assert g.events.ops[0..2] == started.view_of()
+}
+
+test "no perk starts once the game is over" {
+    let g = playing(9)
+    let _ = stand(mut g, 1, 150.0)
+    g.end()
+    for p in PERKS { g.start_perk(p) }
+    assert g.save.coins == 9 && g.mode is .None && g.hud.toast is .None && g.sweeps.is_empty()
+}
+
+test "a dessert that got out of the jar is taken away" {
+    let g = playing(0)
+    let _ = stand(mut g, 1, 300.0)
+    let above = place(mut g, 2, 360.0, 300.0)
+    let spots: [(f32, f32); 3] = [(-201.0, 900.0), (921.0, 900.0), (360.0, 1681.0)]
+    for spot in spots {
+        let lost = place(mut g, 0, 360.0, 700.0)
+        let _ = g.world.set_position(lost, spot.0, spot.1)
+        g.step()
+        assert g.find(lost) is .None
+        assert g.world.body(lost) is .None
+    }
+    assert tiers(g) == [1, 2] && g.find(above) is .Some(_)
+    assert !g.over
+}
+
 // ---------- pausing ----------
 
 test "the jar stands still while the sheet is open" {
@@ -391,6 +573,30 @@ test "restarting empties the jar and keeps the save" {
     assert !g.over && g.desserts.is_empty() && g.world.body_count() == 0 && g.score == 0
     assert g.save.best == 60 && g.save.coins == 3
     assert g.drop()
+}
+
+test "Play again forgets the last jar" {
+    let g = playing(9)
+    // twins about to merge and one under the broom, with a perk just used
+    let a = stand(mut g, 3, 150.0)
+    let b = stand(mut g, 3, 300.0)
+    let _ = stand(mut g, 0, 450.0)
+    let _ = stand(mut g, 6, 520.0)
+    g.touched(touch(a, b))
+    g.start_perk(.Sweep)
+    g.current = 0
+    assert g.drop()
+    g.score = 5000
+    g.end()
+    assert g.new_best && g.biggest == .Some(6)
+    g.restart()
+    assert g.biggest is .None && !g.new_best && !g.run_started
+    assert g.touches.is_empty() && g.sweeps.is_empty()
+    assert g.ready is .None && g.can_drop && g.preview is .Some(_)
+    assert g.hint is .Shown
+    g.current = 1
+    assert g.drop()
+    assert g.share_text() == "🍫 I scored 0 in Dessert Drop and baked a ${tier_name(1)}. Think you can beat it?"
 }
 
 // ---------- sharing ----------

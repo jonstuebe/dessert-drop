@@ -132,6 +132,15 @@ test "a button only counts when the finger comes up on it" {
     assert g.mode == .Some(.Pop)
 }
 
+test "opening the sheet cancels a waiting perk" {
+    let g = Game.new(7, .Some(Save { coins: 5 }))
+    let _ = g.spawn(1, 300.0, 1200.0, 0.0, 0.0, 0.0, .Still)
+    g.start_perk(.Pop)
+    assert g.mode == .Some(.Pop)
+    g.open_sheet()
+    assert g.mode is .None && g.preview is .Some(_) && g.save.coins == 5
+}
+
 test "words wrap at spaces and never past the limit" {
     let m = Metrics.new()
     assert m.wrap(.W500, 20.0, "one two three", 80.0) == ["one two", "three"]

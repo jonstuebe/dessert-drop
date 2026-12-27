@@ -25,6 +25,8 @@ test "something that is not a save is refused" {
 test "a new player gets three coins and a welcome" {
     let g = Game.new(1, .None)
     assert g.save == Save { best: 0, reached: 3, coins: 3, earned_once: false }
+    assert count_events(g, EV_SAVE) == 1
+    assert std.text.from_utf8_lossy(g.events.text.view_of()) == g.save.encode()
     for _ in 0..70 { g.frame(0.016666666666666666) }
     let .Some(t) = g.hud.toast else { assert false; return }
     assert t.title == "A welcome gift: 3 coins"
@@ -48,4 +50,22 @@ test "importing late never lowers what was earned since" {
     assert g.save == Save { best: 2000, reached: 7, coins: 9, earned_once: true }
     assert !g.import_save("junk")
     assert g.save.best == 2000
+}
+
+test "a Godot player who spent their coins does not get the welcome ones" {
+    let broke = "[player]\n\nbest=900\nreached=6\ncoins=0\nearned_once=true\n"
+    let g = Game.new(1, .None)
+    assert g.import_save(broke)
+    assert g.save == Save { best: 900, reached: 6, coins: 0, earned_once: true }
+    // the starter save may already be stored when a later visit finds the old one
+    let later = Game.new(1, .Some(Save {}))
+    assert later.import_save(broke)
+    assert later.save.coins == 0
+}
+
+test "once a jar is underway, a late import takes nothing away" {
+    let g = Game.new(1, .None)
+    assert g.drop()
+    assert g.import_save("[player]\n\nbest=900\nreached=6\ncoins=0\nearned_once=true\n")
+    assert g.save == Save { best: 900, reached: 6, coins: 3, earned_once: true }
 }

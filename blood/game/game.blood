@@ -216,7 +216,9 @@ pub fn Game.write_save(mut g: Game) { g.events.save(g.save.encode()) }
 /// Takes over a save the old Godot game left behind, once the host has found it.
 pub fn Game.import_save(mut g: Game, text: str) -> bool {
     let .Some(old) = Save.parse(text) else { return false }
-    g.save = g.save.merged(old)
+    // a save nobody has played on holds only the welcome coins, which were not meant for this player
+    let untouched = g.save == Save {} && !g.run_started
+    g.save = if untouched { old } else { g.save.merged(old) }
     g.hud.welcome = .None
     g.hud.coins_shown = g.save.coins
     g.write_save()
@@ -306,11 +308,14 @@ pub fn Game.drop(mut g: Game) -> bool {
     true
 }
 
-/// Empties the hand for a moment.
+/// Empties the hand for a moment. If it was already resting, the earlier end counts, as in Godot,
+/// and the next dessert then comes up the way that rest would have shown it.
 priv fn Game.rest_hand(mut g: Game, wait: f64, animate: bool) {
     g.can_drop = false
     g.preview = .None
-    g.ready = .Some(Ready { at: g.now + wait, animate })
+    let rest = Ready { at: g.now + wait, animate }
+    if g.ready is .Some(r) && r.at < rest.at { rest = r }
+    g.ready = .Some(rest)
 }
 
 /// Puts a dessert in the jar, inside the walls.
@@ -348,11 +353,12 @@ pub fn Game.touched(mut g: Game, c: physics.Contact) {
     let .Some(ib) = g.find(other) else { return }
     let a = g.desserts[ia]
     let b = g.desserts[ib]
+    let twins = false
     if a.tier == b.tier && !a.merging && !b.merging {
         g.desserts[ia].merging = true
         g.desserts[ib].merging = true
         g.touches.push(Touch { a: a.body, b: b.body })
-        return
+        twins = true
     }
     let .Some(pa) = g.world.body(a.body) else { return }
     let .Some(pb) = g.world.body(b.body) else { return }
@@ -366,7 +372,8 @@ pub fn Game.touched(mut g: Game, c: physics.Contact) {
     }
     let newer = if a_newer { ia } else { ib }
     let older = if a_newer { ib } else { ia }
-    g.impact(newer, first)
+    // the newer of two twins only announced the merge
+    if !twins { g.impact(newer, first) }
     let ra = physics.tier_radius(a.tier)
     let k = ra / (ra + physics.tier_radius(b.tier))
     g.dust(older, lerp(pa.x, pb.x, k), lerp(pa.y, pb.y, k), settled)
