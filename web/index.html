@@ -1224,17 +1224,13 @@ import('./host.js')
 		if (reg.waiting) {
 			found(reg.waiting);
 		}
-		reg.addEventListener('updatefound', () => {
-			const worker = reg.installing;
-			if (!worker) {
-				return;
+		const follow = (worker) => worker && worker.addEventListener('statechange', () => {
+			if (worker.state === 'installed') {
+				found(worker);
 			}
-			worker.addEventListener('statechange', () => {
-				if (worker.state === 'installed') {
-					found(worker);
-				}
-			});
 		});
+		follow(reg.installing); // it may have started before the game was up
+		reg.addEventListener('updatefound', () => follow(reg.installing));
 	}
 
 	function check() {

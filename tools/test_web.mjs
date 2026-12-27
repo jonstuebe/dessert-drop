@@ -401,6 +401,21 @@ const checks = {
 		const [oldCache] = await caches();
 		assert(await page.eval('!!navigator.serviceWorker.controller'));
 
+		// the welcome gift is 3 coins: make it 7 in the save Godot wrote, so that a new player's 3 cannot pass for it
+		assert.equal(await page.eval(`new Promise((done, fail) => {
+			const open = indexedDB.open('/userfs');
+			open.onsuccess = () => {
+				const files = open.result.transaction('FILE_DATA', 'readwrite').objectStore('FILE_DATA');
+				const key = '/userfs/godot/app_userdata/Dessert Drop/save.cfg';
+				files.get(key).onsuccess = ({ target: { result: file } }) => {
+					const text = new TextDecoder().decode(file.contents);
+					file.contents = new file.contents.constructor(new TextEncoder().encode(text.replace('coins=3', 'coins=7')));
+					files.put(file, key).onsuccess = () => { open.result.close(); done(text.includes('coins=3')); };
+				};
+			};
+			open.onerror = () => fail(open.error);
+		})`), true);
+
 		// deploy, and come back
 		site.dir = BUILD;
 		await page.go(`${site.url}index.html`);
@@ -411,19 +426,22 @@ const checks = {
 		await page.eval(`document.getElementById('update-go').click()`);
 		await page.until('window.dessertDrop', 20000);
 		await ready(page);
-		assert.equal((await look(page)).coins, 3);
-		assert.match(await saved(page), /coins=3/);
+		assert.equal((await look(page)).coins, 7);
+		assert.match(await saved(page), /coins=7/);
 		const now = await caches();
 		assert.equal(now.length, 1);
 		assert.notEqual(now[0], oldCache);
 		await page.shot('upgraded');
 
-		// and again, from this worker to the next
+		// and again, from this worker to the next, which is still installing when the game is up
 		const next = fs.mkdtempSync(path.join(os.tmpdir(), 'dessert-drop-next-'));
 		fs.cpSync(BUILD, next, { recursive: true });
 		const worker = path.join(next, 'index.service.worker.js');
-		fs.writeFileSync(worker, fs.readFileSync(worker, 'utf8').replace(/VERSION = '\w+'/, `VERSION = 'next'`));
+		fs.writeFileSync(worker, fs.readFileSync(worker, 'utf8').replace(/VERSION = '\w+'/, `VERSION = 'next'`)
+			+ `self.addEventListener('install', (e) => e.waitUntil(new Promise((done) => setTimeout(done, 3000))));`);
 		site.dir = next;
+		// Safari looks for the update as the page loads, Chrome a little later: make it look at once
+		await page.send('Page.addScriptToEvaluateOnNewDocument', { source: 'navigator.serviceWorker.getRegistration().then((reg) => reg.update())' });
 		await page.go(`${site.url}index.html`);
 		await page.until(`document.getElementById('update')?.classList.contains('open')`, 20000);
 		await page.eval(`window.before = true; document.getElementById('update-go').click()`);
