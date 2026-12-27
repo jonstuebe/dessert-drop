@@ -36,6 +36,8 @@ priv fn draw_scene(g: Game, mut c: Canvas) {
         y -= wall.h
         c.strip(BG_WALL, v.ox, y, wall.w, wall.h)
     }
+    let shelf = art(SHELF)
+    c.strip(SHELF, v.ox, v.oy + SHELF_TOP, shelf.w, shelf.h)
     let shaking = g.shake > 0.0
     let ox = v.ox + if shaking { g.shake_x } else { 0.0 }
     let oy = v.oy + if shaking { g.shake_y } else { 0.0 }
@@ -165,7 +167,7 @@ priv fn draw_hint(g: Game, mut c: Canvas) {
     let w = std.f32.ceil(g.metrics.width(.W650, 30.0, line)) + 60.0
     let y = (JAR_TOP + JAR_BOTTOM) / 2.0 - 60.0
     c.push(0.0, 0.0, 0.0, 1.0, 1.0, alpha)
-    c.panel(Rect { x: 360.0 - w / 2.0, y, w, h: 115.0 }, plaque(30.0, 5.0))
+    c.brass_card(Rect { x: 360.0 - w / 2.0, y, w, h: 115.0 })
     let st = plain(.W650, 30.0, ink(), .Center)
     c.label("Drop two of the same dessert", 360.0, y + 16.0, st)
     c.label(line, 360.0, y + 57.0, st)
@@ -197,11 +199,17 @@ pub fn bumped(now: f64, at: f64, amount: f32) -> f32 {
 
 priv fn score_width(g: Game, n: u64) -> f32 { std.f32.max(122.0, std.f32.ceil(g.metrics.width(.W700, 40.0, "$n")) + 34.0) }
 
+/// A cream card in a brass rim, for what lies on the wall or the jar.
+priv fn Canvas.brass_card(mut c: Canvas, r: Rect) {
+    c.panel(r, Card { radius: 27.0, radius_bottom: 27.0, shadow: 0.35, ..pill(surface(), surface(), 0.0) })
+    c.plate(SCORE_CARD, r.grown(5.5, 5.0))
+}
+
 /// A brass-rimmed plate on the wall with its right edge at `right`.
 priv fn draw_score_card(g: Game, mut c: Canvas, right: f32, caption: str, n: u64, k: f32) {
     let w = score_width(g, n)
     c.push(right - w / 2.0, 68.0, 0.0, k, k, 1.0)
-    c.panel(Rect { x: -w / 2.0, y: -43.0, w, h: 86.0 }, plaque(25.0, 6.0))
+    c.brass_card(Rect { x: -w / 2.0, y: -43.0, w, h: 86.0 })
     c.label(caption, 0.0, -34.0, plain(.W600, 21.0, muted(), .Center))
     c.label("$n", 0.0, -15.0, plain(.W700, 40.0, ink(), .Center))
     c.pop()
@@ -226,7 +234,7 @@ pub fn ladder_slots() -> Vec<Rect> {
     for i in 0..TIERS {
         let w = physics.tier_width(i) * ladder_scale(i)
         let h = physics.tier_height(i) * ladder_scale(i)
-        slots.push(Rect { x, y: SHELF_Y - h, w, h })
+        slots.push(Rect { x, y: SHELF_Y - h / 2.0 - physics.tier_bottom(i) * ladder_scale(i), w, h })
         x += w + gap
     }
     slots
@@ -236,8 +244,6 @@ pub fn ladder_slots() -> Vec<Rect> {
 pub fn ladder_scale(tier: u64) -> f32 { 0.268 * LADDER_BOOST[tier] }
 
 priv fn draw_ladder(g: Game, mut c: Canvas) {
-    let shelf = art(SHELF)
-    c.strip(SHELF, 0.0, SHELF_TOP, shelf.w, shelf.h)
     let slots = ladder_slots()
     for pass in 0..2 {
         for i in 0..TIERS {
@@ -292,10 +298,10 @@ priv fn draw_badge(mut c: Canvas, p: Perk, x: f32, y: f32, look: Badge, cant: bo
     let k: f32 = match look { .Down => 0.93, .Active => 1.08, .Ready => 1.0 }
     let a = art(p.icon())
     c.push(x, if look == .Down { y + 3.0 } else { y }, 0.0, k, k, 1.0)
-    if look != .Down { c.shade(3.0, 7.0, PERK_R * 2.5, 0.5) }
+    if look != .Down { c.shade(DISC_X + 4.0, 8.0, PERK_R * 2.5, 0.5) }
     if look == .Active {
-        c.circle(0.0, 0.0, PERK_R + 9.0, white(0.35))
-        c.circle(0.0, 0.0, PERK_R + 5.0, hex(0xFFE9A6))
+        c.circle(DISC_X, DISC_Y, PERK_R + 8.0, white(0.35))
+        c.circle(DISC_X, DISC_Y, PERK_R + 4.5, hex(0xFFE9A6))
     }
     let tint = if cant { hex(0xB4B4AE) } else if look == .Down { hex(0xDCDCDC) } else { white(1.0) }
     c.sprite(Sprite { art: p.icon(), x: 0.0, y: 0.0, w: a.w, h: a.h, tint, mix: if cant { .Grey } else { .Over } })
@@ -325,14 +331,14 @@ priv fn draw_footer(g: Game, mut c: Canvas) {
     let k = lerp(0.4, 1.0, back_out(progress(g.ui_now, g.hud.next_at, 0.3)))
     c.sprite(Sprite { sx: k, sy: k, ..fitted(g.next.to_u32(), NEXT_X, FOOT_Y, 74.0, 74.0) })
     c.label("Up next", NEXT_X, 1443.0, TextStyle {
-        font: .W600, size: 22.0, color: cream(), align: .Center, shadow_y: 2.0, shadow: rgba(0.0, 0.0, 0.0, 0.4),
+        font: .W600, size: 22.0, color: cream(), align: .Center, outline: 11.0, outline_color: lacquer(), shadow_y: 2.0, shadow: lacquer(), shadow_outline: 11.0,
     })
 
     let coins = coins_rect()
     let b = bumped(g.ui_now, g.hud.coins_at, 1.25)
     c.push(coins.cx(), coins.cy(), 0.0, b, b, 1.0)
-    c.panel(Rect { x: -coins.w / 2.0, y: -coins.h / 2.0, w: coins.w, h: coins.h }, lacquered(lacquer()))
-    c.sprite(fitted(COIN, -30.0, 0.0, 42.0, 42.0))
+    c.plate(COIN_PILL, Rect { x: -coins.w / 2.0, y: -coins.h / 2.0, w: coins.w, h: coins.h }.grown(5.0, 4.0))
+    c.sprite(fitted(COIN, -30.0, 0.0, 50.0, 50.0))
     c.label("${g.hud.coins_shown}", 24.0, -21.0, plain(.W700, 32.0, cream(), .Center))
     c.pop()
 
@@ -343,17 +349,12 @@ priv fn draw_footer(g: Game, mut c: Canvas) {
     }
 
     let help = help_rect()
-    let bg = if g.hud.hover == .Some(.Help) { lacquer().lightened(0.12) } else { lacquer() }
-    c.panel(help, lacquered(bg))
+    c.sprite(fitted(HELP, help.cx(), help.cy(), 52.0, 52.0))
+    if g.hud.hover == .Some(.Help) { c.circle(help.cx(), help.cy(), 22.0, white(0.12)) }
     c.label("?", help.cx(), help.cy() - 17.0, plain(.W700, 27.0, cream(), .Center))
 }
 
 pub fn Game.is_down(g: Game, b: Button) -> bool { g.hud.held && g.hud.pressed == .Some(b) }
-
-/// A dark pill let into the counter front.
-priv fn lacquered(bg: Color) -> Card {
-    Card { bg, border: green().darkened(0.72), radius: 999.0, radius_bottom: 999.0, side: 2.0, top: 3.0, bottom: 1.0 }
-}
 
 /// A pill with a thicker bottom edge.
 priv fn pill(bg: Color, lip: Color, depth: f32) -> Card {
@@ -382,8 +383,8 @@ priv fn draw_button(g: Game, mut c: Canvas, r: Rect, b: Button, text: str, s: Pi
 priv fn draw_target(g: Game, mut c: Canvas) {
     let .Some(p) = g.mode else { return }
     let (strip, cancel) = target_rects(g.metrics, p)
-    c.panel(strip, plaque(999.0, 5.0))
-    c.label(target_text(p), strip.x + 26.0, strip.y + 23.0, plain(.W600, 26.0, ink(), .Left))
+    c.brass_card(strip)
+    c.label(target_text(p), strip.x + 26.0, strip.y + 27.0, plain(.W600, 26.0, ink(), .Left))
     draw_button(g, mut c, cancel, .Cancel, "Cancel", PillLook { bg: line_color(), fg: ink(), lip: hex(0xCDB07E), size: 24.0 })
 }
 
@@ -394,7 +395,7 @@ priv fn draw_toast(g: Game, mut c: Canvas) {
     let text_w = std.f32.max(g.metrics.width(.W700, 28.0, t.title), g.metrics.width(.W500, 21.0, t.sub))
     let w = std.f32.min(132.0 + std.f32.ceil(text_w), 660.0)
     c.push(360.0 - w / 2.0, y, 0.0, 1.0, 1.0, alpha)
-    c.panel(Rect { x: 0.0, y: 0.0, w, h: 96.0 }, plaque(30.0, 5.0))
+    c.brass_card(Rect { x: 0.0, y: 0.0, w, h: 96.0 })
     c.sprite(fitted(t.art, 52.0, 48.0, 76.0, 76.0))
     c.label(t.title, 104.0, 18.0, plain(.W700, 28.0, ink(), .Left))
     c.label(t.sub, 104.0, 51.0, plain(.W500, 21.0, muted(), .Left))
@@ -422,7 +423,7 @@ priv fn draw_over(g: Game, mut c: Canvas) {
     })
     let spin = (t / 24.0).to_f32() * std.f32.TAU
     c.sprite(Sprite { art: RAYS, x, y: p.y + 238.0, w: 330.0, h: 330.0, rot: spin, tint: Color { a: 0.75, ..hex(0xFFD98A) } })
-    c.sprite(fitted(PLATE, x, p.y + 244.0, 210.0, 210.0))
+    c.sprite(fitted(PLATE, x, p.y + 244.0, 256.0, 256.0))
     let top = g.biggest ?? 0
     let cycle = (t - std.f64.floor(t / 2.8) * 2.8).to_f32()
     let bob = if cycle > 0.8 { 7.0 * sway(cycle - 0.8, 1.0) } else { 0.0 }
@@ -495,7 +496,7 @@ priv fn draw_earnings(g: Game, mut c: Canvas, r: Rect) {
         c.sprite(fitted(cakes[i].0.to_u32(), x + 32.0, y, 64.0, 64.0))
         c.label(cakes[i].1, x + 78.0, y - 17.0, plain(.W600, 26.0, ink(), .Left))
         c.label("+${tier_coins(cakes[i].0)}", right - 50.0, y - 18.0, plain(.W700, 28.0, ink(), .Right))
-        c.sprite(fitted(COIN, right - 18.0, y, 36.0, 36.0))
+        c.sprite(fitted(COIN, right - 18.0, y, 43.0, 43.0))
     }
     c.label("Coins carry over between games. You have ${g.hud.coins_shown}.", x, r.y + 189.0, plain(.W500, 21.0, muted(), .Left))
 }
@@ -508,6 +509,6 @@ priv fn draw_row(mut c: Canvas, row: PerkRow, coins: u64) {
     c.label(p.name(), r.x + 124.0, r.y + 14.0, plain(.W700, 28.0, p.lip(), .Left))
     let right = r.x + r.w - 20.0
     c.label("${p.cost()}", right - 40.0, r.y + 15.0, plain(.W700, 26.0, gold_ink(), .Right))
-    c.sprite(fitted(COIN, right - 16.0, r.y + 31.0, 32.0, 32.0))
+    c.sprite(fitted(COIN, right - 16.0, r.y + 31.0, 38.0, 38.0))
     draw_lines(mut c, row.lines, r.x + 124.0, r.y + 49.0, plain(.W500, 22.0, muted(), .Left))
 }

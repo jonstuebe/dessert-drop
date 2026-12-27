@@ -9,35 +9,38 @@ pub struct Art { pub file: str, pub w: f32, pub h: f32, pub most: f32 }
 /// does not list are SVGs.
 pub fn art(id: u32) -> Art {
     match id {
-        0 => dessert("d0_sprinkle", 98.0, 53.0, 0),
-        1 => dessert("d1_chip", 80.0, 80.0, 1),
+        0 => dessert("d0_sprinkle", 94.857, 50.43, 0),
+        1 => dessert("d1_chip", 69.707, 69.707, 1),
         2 => dessert("d2_cookie", 67.511, 67.511, 2),
-        3 => dessert("d3_macaron", 83.0, 65.0, 3),
-        4 => dessert("d4_cupcake", 69.5, 78.5, 4),
-        5 => dessert("d5_donut", 80.0, 80.0, 5),
-        6 => dessert("d6_pie", 80.0, 80.0, 6),
-        7 => dessert("d7_cake", 83.0, 65.0, 7),
-        8 => dessert("d8_wedding", 68.0, 80.0, 8),
-        9 => plain_art("bg_wall", 720.0, 1480.0),
-        10 => plain_art("counter", 720.0, 310.0),
-        11 => plain_art("logo", 300.0, 190.0),
-        12 => plain_art("shelf", 720.0, 120.0),
-        13 => plain_art("jar_back", 640.0, 940.0),
-        14 => plain_art("jar_front", 640.0, 940.0),
-        15 => Art { file: "plate", w: 80.0, h: 80.0, most: 210.0 },
-        16 => plain_art("coin", 72.0, 72.0),
-        17 => plain_art("perk_pop", 100.0, 100.0),
-        18 => plain_art("perk_sweep", 100.0, 100.0),
-        19 => plain_art("perk_upgrade", 100.0, 100.0),
+        3 => dessert("d3_macaron", 69.566, 51.379, 3),
+        4 => dessert("d4_cupcake", 55.02, 63.808, 4),
+        5 => dessert("d5_donut", 64.516, 64.516, 5),
+        6 => dessert("d6_pie", 63.639, 63.639, 6),
+        7 => dessert("d7_cake", 65.769, 47.761, 7),
+        8 => dessert("d8_wedding", 50.056, 62.159, 8),
+        9 => plain_art("bg_wall", 720.0, 1400.0),
+        10 => plain_art("counter", 720.0, 420.0),
+        11 => plain_art("logo", 288.0, 176.0),
+        12 => plain_art("shelf", 720.0, 300.0),
+        13 => plain_art("jar_back", 680.0, 950.0),
+        14 => plain_art("jar_front", 680.0, 950.0),
+        15 => Art { file: "plate", w: 120.0, h: 120.0, most: 256.0 },
+        16 => plain_art("coin", 48.0, 48.0),
+        17 => plain_art("perk_pop", 104.0, 104.0),
+        18 => plain_art("perk_sweep", 104.0, 104.0),
+        19 => plain_art("perk_upgrade", 104.0, 104.0),
         20 => plain_art("icing", 540.0, 150.0),
         21 => Art { file: "rays", w: 200.0, h: 200.0, most: 330.0 },
         22 => plain_art("fx_puff", 64.0, 64.0),
-        23 => plain_art("fx_sprinkle", 12.0, 30.0),
+        23 => plain_art("fx_sprinkle", 28.0, 32.0),
         24 => plain_art("fx_star", 40.0, 40.0),
-        25 => plain_art("fx_crumb", 24.0, 24.0),
-        26 => plain_art("fx_shard", 24.0, 24.0),
-        27 => plain_art("fx_drop", 24.0, 24.0),
-        28 => plain_art("fx_petal", 24.0, 30.0),
+        25 => plain_art("fx_crumb", 28.0, 32.0),
+        26 => plain_art("fx_shard", 28.0, 32.0),
+        27 => plain_art("fx_drop", 28.0, 32.0),
+        28 => plain_art("fx_petal", 28.0, 32.0),
+        29 => plain_art("score_card", 132.0, 96.0),
+        30 => plain_art("coin_pill", 128.0, 64.0),
+        31 => plain_art("help", 52.0, 52.0),
         _ => plain_art("ui_share", 40.0, 48.0),
     }
 }
@@ -50,7 +53,7 @@ priv fn dessert(name: str, w: f32, h: f32, tier: u64) -> Art {
     Art { file: name.clone(), w, h, most: std.f32.max(jar, std.f32.min(150.0, 150.0 * w / h)) }
 }
 
-pub const ART_COUNT: u32 = 30
+pub const ART_COUNT: u32 = 33
 
 pub const BG_WALL: u32 = 9
 pub const COUNTER: u32 = 10
@@ -71,13 +74,16 @@ pub const FX_CRUMB: u32 = 25
 pub const FX_SHARD: u32 = 26
 pub const FX_DROP: u32 = 27
 pub const FX_PETAL: u32 = 28
-pub const UI_SHARE: u32 = 29
+pub const SCORE_CARD: u32 = 29
+pub const COIN_PILL: u32 = 30
+pub const HELP: u32 = 31
+pub const UI_SHARE: u32 = 32
 
 // Where the scenery's top left corners go on the stage.
-pub const WALL_TOP: f32 = 0.0
-pub const SHELF_TOP: f32 = 206.0
-pub const COUNTER_TOP: f32 = 1194.0
-pub const JAR_X: f32 = 40.0
-pub const JAR_Y: f32 = 375.0
-pub const LOGO_X: f32 = 10.0
+pub const WALL_TOP: f32 = -160.0
+pub const SHELF_TOP: f32 = 200.0
+pub const COUNTER_TOP: f32 = 1200.0
+pub const JAR_X: f32 = 20.0
+pub const JAR_Y: f32 = 390.0
+pub const LOGO_X: f32 = 6.0
 pub const LOGO_Y: f32 = 8.0

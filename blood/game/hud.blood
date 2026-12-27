@@ -97,11 +97,14 @@ pub const PILL_PAD: f32 = 88.0
 /// The height everything on the counter front is centred on, and where the next dessert waits.
 pub const FOOT_Y: f32 = 1393.0
 pub const NEXT_X: f32 = 84.0
-pub const PLATE_W: f32 = 102.0
+pub const PLATE_W: f32 = 122.0
+/// Where the middle of a perk button's disc is from the middle of its picture.
+pub const DISC_X: f32 = -4.0
+pub const DISC_Y: f32 = -1.5
 /// A perk button's radius, and where its price goes from its centre.
 pub const PERK_R: f32 = 43.0
-pub const BADGE_X: f32 = 32.0
-pub const BADGE_Y: f32 = 28.0
+pub const BADGE_X: f32 = 28.0
+pub const BADGE_Y: f32 = 26.0
 
 pub fn coins_rect() -> Rect { Rect { x: 170.0, y: FOOT_Y - 28.0, w: 118.0, h: 56.0 } }
 
@@ -114,9 +117,9 @@ pub fn target_text(p: Perk) -> str { if p == .Pop { "Tap a dessert to pop it" } 
 /// The strip that says what the waiting perk wants, then its Cancel button.
 pub fn target_rects(m: Metrics, p: Perk) -> (Rect, Rect) {
     let cancel_w = m.width(.W700, 24.0, "Cancel") + PILL_PAD
-    let w = std.f32.ceil(26.0 + m.width(.W600, 26.0, target_text(p)) + 16.0 + cancel_w + 8.0)
+    let w = std.f32.ceil(26.0 + m.width(.W600, 26.0, target_text(p)) + 16.0 + cancel_w + 14.0)
     let x = 360.0 - w / 2.0
-    (Rect { x, y: 268.0, w, h: 80.0 }, Rect { x: x + w - 8.0 - cancel_w, y: 276.0, w: cancel_w, h: 64.0 })
+    (Rect { x, y: 264.0, w, h: 88.0 }, Rect { x: x + w - 14.0 - cancel_w, y: 276.0, w: cancel_w, h: 64.0 })
 }
 
 pub const OVER_H: f32 = 701.0

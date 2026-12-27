@@ -129,6 +129,9 @@ pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 
 pub fn Rect.has(r: Rect, x: f32, y: f32) -> bool { x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h }
 
+/// The rectangle with `x` more on both sides and `y` more above and below.
+pub fn Rect.grown(r: Rect, x: f32, y: f32) -> Rect { Rect { x: r.x - x, y: r.y - y, w: r.w + 2.0 * x, h: r.h + 2.0 * y } }
+
 pub fn Rect.cx(r: Rect) -> f32 { r.x + r.w / 2.0 }
 
 pub fn Rect.cy(r: Rect) -> f32 { r.y + r.h / 2.0 }

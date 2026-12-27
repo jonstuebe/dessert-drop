@@ -153,7 +153,10 @@ test "the shelf is evenly filled and clears the score plates" {
     for i in 1..9 { assert std.f32.abs(s[i].x - s[i - 1].x - s[i - 1].w - (s[1].x - s[0].x - s[0].w)) < 0.01 }
     assert std.f32.abs(s[8].x + s[8].w - 686.0) < 0.1
     // the plates end 111 px down
-    for r in s { assert r.y > 113.0 && std.f32.abs(r.y + r.h - 226.0) < 0.01 }
+    for i in 0..9 {
+        assert s[i].y > 113.0
+        assert std.f32.abs(s[i].cy() + physics.tier_bottom(i) * ladder_scale(i) - 226.0) < 0.01
+    }
 }
 
 priv fn luminance(c: Color) -> f32 {

@@ -42,7 +42,7 @@
 	--edge: #DFC79F;
 	--green: #255B47;
 	--wall: #B4CFAF;
-	--brass: linear-gradient(165deg, #E9C36A, #B98630 30%, #D9AC50 55%, #97661D 80%, #C4933A);
+	--brass: linear-gradient(165deg, #D9BD78, #A88743 30%, #C6A65A 55%, #8E6E30 80%, #B4934C);
 	/* a cream plate in a brass rim: use with a transparent border */
 	--plate: linear-gradient(var(--surface), var(--surface)) padding-box, var(--brass) border-box;
 	--sunk: inset 0 0 0 1px rgba(96, 58, 12, 0.5);
@@ -133,10 +133,11 @@ body {
 	position: relative;
 }
 
-.dessert img {
+.donut {
 	width: 100%;
 	height: 100%;
-	display: block;
+	/* the first of the 4 by 2 pictures in the sheet */
+	background: url(art/d5_donut.webp) 0 0 / 400% 200%;
 	animation: bob 1.6s ease-in-out infinite;
 	transform-origin: 50% 90%;
 }
@@ -650,7 +651,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.dessert img, .dessert::after, .fill { animation: none !important; }
+	.donut, .dessert::after, .fill { animation: none !important; }
 	.track.indeterminate .fill { left: 33%; }
 }
 
@@ -675,7 +676,7 @@ body {
 			<img class="logo" src="art/logo.webp" alt="Dessert Drop">
 			<div class="card">
 				<div class="loading">
-					<div class="dessert" aria-hidden="true"><img alt="" src="__DONUT__"></div>
+					<div class="dessert" aria-hidden="true"><div class="donut"></div></div>
 					<div class="track indeterminate" id="status-track" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100">
 						<div class="fill" id="status-fill"></div>
 					</div>

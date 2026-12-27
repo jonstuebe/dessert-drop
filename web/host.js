@@ -329,7 +329,9 @@ class Painter {
 	plate(id, x, y, w, h) {
 		const k = this.scale;
 		const { copy, w: aw, h: ah, slice: [l, t, r, b] } = this.art.items[id];
-		const whole = this.bitmap('n' + [id, w, h].join(' '), w * k, h * k, (c, bw, bh) => {
+		const whole = this.bitmap('n' + [id, w, h].join(' '), w * k, h * k, (c) => {
+			const bw = Math.ceil(w * k);
+			const bh = Math.ceil(h * k);
 			const u = copy.w / aw;
 			const v = copy.h / ah;
 			const sx = [0, l * u, copy.w - r * u, copy.w];
@@ -652,11 +654,11 @@ function css(rgb, a) {
 // Polished brass from the top of a card `h` tall to its bottom.
 function brass(c, h) {
 	const g = c.createLinearGradient(0, 0, h * 0.25, h);
-	g.addColorStop(0, '#E9C36A');
-	g.addColorStop(0.3, '#B98630');
-	g.addColorStop(0.55, '#D9AC50');
-	g.addColorStop(0.8, '#97661D');
-	g.addColorStop(1, '#C4933A');
+	g.addColorStop(0, '#D9BD78');
+	g.addColorStop(0.3, '#A88743');
+	g.addColorStop(0.55, '#C6A65A');
+	g.addColorStop(0.8, '#8E6E30');
+	g.addColorStop(1, '#B4934C');
 	return g;
 }
 
@@ -1016,9 +1018,15 @@ export async function start(canvas, progress, failed) {
 	}
 	guard(fit);
 	// the first copies are made behind the preloader
-	x.game_frame(game.h, 0);
-	await painter.prepare(game.read(0)[0][1]);
-	step();
+	let scale = 0;
+	guard(() => {
+		x.game_frame(game.h, 0);
+		scale = game.read(0)[0][1];
+	});
+	if (!stopped) {
+		await painter.prepare(scale);
+		step();
+	}
 
 	// ---- frames ----
 	let last = performance.now();

@@ -133,6 +133,9 @@ for (const font of ['Fredoka.ttf', 'LilitaOne.ttf']) copy(`assets/fonts/${font}`
 copy('assets/art/manifest.json', 'art/manifest.json');
 for (const file of await assetNames(path.join(OUT, 'game.wasm'))) copy(`assets/${file}`, file);
 
+const donut = JSON.parse(fs.readFileSync(path.join(OUT, 'art/manifest.json'), 'utf8')).art.d5_donut;
+if (donut.cols !== 4 || donut.frames !== 8) fail('.donut in web/index.html expects 4 by 2 pictures in d5_donut.webp');
+
 // The service worker keeps everything but the link-preview picture, under a version made from the
 // files themselves: the same game gives the same worker, and any change is an update.
 const files = fs.readdirSync(OUT, { recursive: true })
