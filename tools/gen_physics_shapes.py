@@ -87,8 +87,8 @@ const jobs = %s;
 (async () => {
   for (const j of jobs) {
     const img = new Image();
-    img.src = j.src;
-    await img.decode();
+    // not decode(): Chrome's virtual clock does not wait for that
+    await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = j.src; });
     const c = document.createElement("canvas");
     c.width = j.w; c.height = j.h;
     const g = c.getContext("2d", {willReadFrequently: true});
