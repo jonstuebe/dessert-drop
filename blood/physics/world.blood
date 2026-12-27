@@ -185,9 +185,8 @@ pub struct World {
     priv gravity: f32
     priv frozen: bool
     priv next_id: u64
-    /// Body-local corners of every hull, and each tier's inertia per unit mass.
+    /// Body-local corners of every hull.
     priv shape: Vec<Corner>
-    priv inertia: Vec<f32>
     priv walls: Vec<Wall>
     /// Oldest first, so ids ascend.
     priv bodies: Vec<Rigid>
@@ -221,14 +220,11 @@ pub fn World.new(gravity: f32) -> World {
             shape.push(Corner { x, y, nx: ey / len, ny: -ex / len })
         }
     }
-    let inertia: Vec<f32> = Vec.with_capacity(TIERS.len())
-    for t in TIERS { inertia.push(inertia_per_mass(shape, t)) }
     World {
         gravity,
         frozen: false,
         next_id: 1,
         shape: move shape,
-        inertia: move inertia,
         walls: [],
         bodies: Vec.with_capacity(64),
         corners: Vec.with_capacity(4096),
@@ -244,24 +240,6 @@ pub fn World.new(gravity: f32) -> World {
         awake: Vec.with_capacity(64),
         restless: Vec.with_capacity(64),
     }
-}
-
-/// Moment of inertia per unit mass, worked out Godot's way: mass is shared between hulls by the
-/// area of their bounds (grown a little), and each counts as if centred on the body.
-priv fn inertia_per_mass(shape: Vec<Corner>, t: TierShape) -> f32 {
-    if t.hulls == 0 { return t.circle * t.circle / 2.0 }
-    let areas: f32 = 0.0
-    let total: f32 = 0.0
-    for h in t.first_hull..t.first_hull + t.hulls {
-        let r = bounds(shape[HULL_STARTS[h]..HULL_STARTS[h + 1]], 0.0, 0.0)
-        let w = r.x1 - r.x0
-        let d = r.y1 - r.y0
-        let grow = (w + d) * 0.05
-        let area = (w + grow) * (d + grow)
-        areas += area
-        total += area * (w * w + d * d) / 12.0
-    }
-    total / areas
 }
 
 priv fn bounds(corners: [Corner], x: f32, y: f32) -> Rect {
@@ -308,7 +286,7 @@ pub fn World.add_body(mut w: World, def: BodyDef) -> BodyId
         linear_damp: def.linear_damp + WORLD_LINEAR_DAMP,
         angular_damp: def.angular_damp + WORLD_ANGULAR_DAMP,
         inv_mass: 1.0 / def.mass,
-        inv_inertia: 1.0 / (w.inertia[def.tier] * def.mass),
+        inv_inertia: 1.0 / (TIERS[def.tier].inertia * def.mass),
         vx0: def.vx,
         vy0: def.vy,
         va0: def.va,

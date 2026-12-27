@@ -11,13 +11,16 @@ traced, and the outline becomes a circle or a few convex hulls, body-local, in g
 
 - a "circle" tier whose outline stays within CIRCLE_TOL of round gets one circle of the art's
   mean radius, so it still rolls;
-- anything else is cut into horizontal bands, each replaced by its convex hull. A band grows
+- anything else first has its shallow hollows bridged: wherever a ball the size of the chocolate
+  chip would sink less than FILL px. Without that, a strawberry leaf or an icing swirl holds a
+  rolling dessert like a kerb. A cake's tiers, its board and a cupcake's waist are deeper and stay;
+- that outline is cut into horizontal bands, each replaced by its convex hull. A band grows
   downwards while the art's edge stays within BAND_DEV px of the hull, so a layered dessert
   gets one hull per layer instead of one that bridges the notches between them.
 
-The tracing steps are those of Godot's BitMap.opaque_to_polygons and the shape rules those of
-the Godot version, so the physics still matches the game it replaced
-(tools/compare_physics/ checks that).
+The tracing steps are those of Godot's BitMap.opaque_to_polygons and the bands those of the Godot
+version. Bridging hollows is not: Godot's desserts did catch on each other's decorations. The
+moments of inertia still come from the bands before bridging, so desserts turn as they did.
 
 Needs only the Python standard library and Google Chrome or Chromium (set CHROME=... if it is
 not found).
@@ -53,6 +56,9 @@ CIRCLE_TOL = 1.08     # max/min reach of the outline
 BAND_DEV = 0.75       # px the art's edge may sit inside a band's hull
 BAND_STEP = 2         # rows added per growth step (1 row = 1 px)
 MAX_BANDS = 24
+FILL = 9.0            # bridge a hollow that would let a ball sink less than this, in px
+FAINT = 0.2           # px: a corner that shapes a hull by less than this only costs time
+BALL_R = 40.0         # that ball: the smallest dessert that rolls, the chocolate chip
 GROWTH = [1.10, 1.13, 1.16, 1.19, 1.22, 1.25, 1.28, 1.31]
 BOUNCE_SCALE = 0.55
 # (art file, body width and height in radii, or None for round art, options). "scale" resizes
@@ -252,7 +258,50 @@ def deviation(rows, hull):
     return max(min(segment_distance(p, a, b) for a, b in edges) for row in rows for p in row)
 
 
-def bands(poly):
+def sink(points, a, b):
+    """How far a ball of BALL_R that lay on the chord a-b would drop into the hollow under it."""
+    half = math.dist(a, b) / 2.0
+    dip = BALL_R - math.sqrt(BALL_R * BALL_R - half * half) if half < BALL_R else math.inf
+    return min(dip, max((segment_distance(p, a, b) for p in points), default=0.0))
+
+
+def fill_hollows(side, out):
+    """Bridges the shallow hollows in one side of the art, a list of (x, y) from top to bottom.
+
+    `out` is -1 for the left side and 1 for the right. Strawberry leaves, icing swirls and the
+    like leave notches a dessert would catch on; a cake's tiers or its board are too deep to fill.
+    """
+    filled = [x for x, _ in side]
+    for i, a in enumerate(side):
+        steepest = -math.inf   # a chord may only be drawn to a point that nothing before it hides
+        for j in range(i + 1, len(side)):
+            b = side[j]
+            slope = (b[0] - a[0]) * out / (b[1] - a[1])
+            if slope < steepest:
+                continue
+            steepest = slope
+            if j > i + 1 and sink(side[i + 1:j], a, b) <= FILL:
+                for k in range(i + 1, j):
+                    x = a[0] + (side[k][1] - a[1]) * slope * out
+                    filled[k] = max(filled[k] * out, x * out) * out
+    return filled
+
+
+def without_faint_corners(hull):
+    """The hull without the corners that shape it by less than FAINT px, which only cost time."""
+    out = list(hull)
+    i = 0
+    while i < len(out) and len(out) > 3:
+        fewer = out[:i] + out[i + 1:]
+        edges = list(zip(fewer, fewer[1:] + fewer[:1]))
+        if all(min(segment_distance(p, a, b) for a, b in edges) < FAINT for p in hull):
+            out = fewer
+        else:
+            i += 1
+    return out
+
+
+def edges_by_row(poly):
     rows = []   # points of each pixel row: the art's left and right edge
     y = min(p[1] for p in poly) + 0.5
     bottom = max(p[1] for p in poly)
@@ -267,7 +316,16 @@ def bands(poly):
     top_y, bottom_y = rows[0][0][1], rows[-1][0][1]
     rows[0] += [p for p in poly if p[1] < top_y]
     rows[-1] += [p for p in poly if p[1] > bottom_y]
+    return rows
 
+
+def smooth(rows):
+    left = fill_hollows([row[0] for row in rows], -1)
+    right = fill_hollows([row[1] for row in rows], 1)
+    return [[(x0, row[0][1]), (x1, row[1][1])] + row[2:] for row, x0, x1 in zip(rows, left, right)]
+
+
+def bands(rows):
     def hull_of(i0, i1):
         return convex_hull([p for row in rows[i0:i1 + 1] for p in row])
     out = []
@@ -288,6 +346,18 @@ def bands(poly):
         out.append(hull)
         i0 = i1   # neighbouring bands share a row, so no slit between them
     return out
+
+
+def inertia(hulls):
+    """Moment of inertia per unit mass, worked out Godot's way: mass is shared between hulls by the
+    area of their bounds (grown a little), and each counts as if centred on the body."""
+    areas = total = 0.0
+    for hull in hulls:
+        w, h = (max(p[k] for p in hull) - min(p[k] for p in hull) for k in (0, 1))
+        a = (w + (w + h) * 0.05) * (h + (w + h) * 0.05)
+        areas += a
+        total += a * (w * w + h * h) / 12.0
+    return total / areas
 
 
 def build():
@@ -311,11 +381,15 @@ def build():
     for t, (_, w, h), alpha in zip(tiers, jobs, rasterise(jobs)):
         poly = outline(alpha, w, h)
         reaches = [reach(poly, math.cos(k * math.tau / 72), math.sin(k * math.tau / 72)) for k in range(72)]
-        t["circle"], t["hulls"] = 0.0, []
+        t["circle"], t["hulls"], t["drawn"] = 0.0, [], []
         if t["round"] and max(reaches) / min(reaches) <= CIRCLE_TOL:
             t["circle"] = sum(reaches) / len(reaches)
+            t["inertia"] = t["circle"] ** 2 / 2.0
         else:
-            t["hulls"] = bands(poly)
+            rows = edges_by_row(poly)
+            t["drawn"] = bands(rows)   # before bridging: what Godot collided with
+            t["inertia"] = inertia(t["drawn"])   # so desserts turn as they always did
+            t["hulls"] = [without_faint_corners(h) for h in bands(smooth(rows))]
     return tiers
 
 
@@ -341,6 +415,8 @@ def emit(tiers):
         "    bounce: f32",
         "    /// Radius of its one circle, or 0 when it is built from hulls.",
         "    circle: f32",
+        "    /// Moment of inertia per unit mass.",
+        "    inertia: f32",
         "    first_hull: u64",
         "    hulls: u64",
         "}",
@@ -350,8 +426,8 @@ def emit(tiers):
     first = 0
     for t in tiers:
         lines.append("    // " + t["name"])
-        lines.append("    TierShape { radius: %s, width: %s, height: %s, friction: %s, bounce: %s, circle: %s, first_hull: %d, hulls: %d }," % (
-            num(t["r"]), num(t["w"]), num(t["h"]), num(t["friction"]), num(t["bounce"]), num(t["circle"]), first, len(t["hulls"])))
+        lines.append("    TierShape { radius: %s, width: %s, height: %s, friction: %s, bounce: %s, circle: %s, inertia: %s, first_hull: %d, hulls: %d }," % (
+            num(t["r"]), num(t["w"]), num(t["h"]), num(t["friction"]), num(t["bounce"]), num(t["circle"]), num(t["inertia"]), first, len(t["hulls"])))
         first += len(t["hulls"])
     lines += ["]", "", "/// First point of each hull in POINTS, plus the end of the last one.",
               "priv const HULL_STARTS: [u64; %d] = [" % (first + 1)]

@@ -104,6 +104,39 @@ test "round desserts roll instead of sliding" {
     assert (b.va * TIERS[2].circle - b.vx).abs() < 5.0
 }
 
+/// Drops cookies all along the top of a dessert held still at `degrees`, and counts those that stay.
+priv fn cookies_held(tier: u64, degrees: f32) -> u64 {
+    let angle = degrees * std.f32.PI / 180.0
+    let held: u64 = 0
+    for i in 0..15 {
+        let w = World.new(1750.0)
+        let base = w.add_body(BodyDef { angle, mass: 1.0e9, ..dessert(tier, 0.0, 0.0) })
+        let id = w.add_body(BodyDef { vy: 240.0, ..dessert(2, i.to_f32() * 20.0 - 140.0, -340.0) })
+        let steps: u64 = 0
+        while steps < 1200 && state(w, id).y < 300.0 {
+            w.step(DT)
+            w.set_position(base, 0.0, 0.0)
+            w.set_velocity(base, 0.0, 0.0)
+            steps += 1
+        }
+        if steps == 1200 { held += 1 }
+    }
+    held
+}
+
+test "a cookie rolls off a tilted dessert, whatever decorates it" {
+    for degrees in [10.0f32, 17.0] {
+        for tier in [1u64, 3, 4, 7, 8] {
+            assert cookies_held(tier, degrees) == 0
+            assert cookies_held(tier, -degrees) == 0
+        }
+    }
+}
+
+test "the tiers of a wedding cake are ledges still" {
+    assert cookies_held(8, 60.0) > 0
+}
+
 test "Godot's default damping is added to the body's own" {
     let w = World.new(0.0)
     let id = w.add_body(BodyDef { vx: 100.0, va: 10.0, ..dessert(2, 0.0, 0.0) })
@@ -115,9 +148,8 @@ test "Godot's default damping is added to the body's own" {
 }
 
 test "inertia matches what Godot computed for every tier" {
-    let w = World.new(0.0)
     let godot: [f32; 9] = [438.604, 841.212, 1605.93, 1623.706, 1178.457, 4555.845, 7360.192, 7494.663, 7551.303]
-    for t in 0..9 { assert (w.inertia[t] / godot[t] - 1.0).abs() < 0.03 }
+    for t in 0..9 { assert (TIERS[t].inertia / godot[t] - 1.0).abs() < 0.03 }
 }
 
 test "hull normals point outwards all the way round" {
@@ -387,7 +419,7 @@ test "the same drops always end the same, on every platform" {
         let b = w.body_at(i)
         for v in [b.x.to_bits(), b.y.to_bits(), b.angle.to_bits()] { hash = (hash ^ v.to_u64()).wrapping_mul(1099511628211) }
     }
-    assert hash == 405300771235568274
+    assert hash == 12314438523468043351
 }
 
 test "freeze_all stops everything" {
