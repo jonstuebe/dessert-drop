@@ -3,8 +3,6 @@
 The 2D rigid-body physics for Dessert Drop, in pure Blood (no FFI). It is a port of the parts of
 Godot 4.7's 2D solver the game used, so desserts fall, stack and roll the way they did in Godot.
 
-Status: the API below is stable; the step itself lands in the next commits.
-
 ```blood
 let w = physics.World.new(1750.0)
 let wall_h: f32 = 1064.0 + 80.0
@@ -27,3 +25,59 @@ See `world.blood` for every function: `remove_body`, `body_count`/`body_at`, `se
 
 `BodyDef.linear_damp` and `angular_damp` are the body's own values (0.15 and 1.2 in the game). The
 world adds Godot's default 0.1 and 1.0 to them, as Godot does.
+
+## Contacts
+
+`contact(i)` lists touches that began in the last step, once per pair (Godot told both bodies).
+All static boxes count as one wall, so rolling from the floor onto a side wall is not a new touch.
+
+Each contact has the velocities before the impact (`a_vx`, `b_vx`, ...) and after it
+(`a_vx_after`, `b_vx_after`, ...). **To match the Godot game's sound, squash and dust, use the
+`_after` ones**: Godot ran `body_entered` once the step was solved, so the thresholds in
+`dessert.gd` (260 and 420 px/s) were tuned to those. A dropped cookie lands at 1615 px/s before
+and 303 after.
+
+## Behaviour to know about
+
+- Friction between two surfaces is the smaller one; bounce is the sum, clamped to 0..1. Both are
+  from Godot 4.7's `godot_body_pair_2d.cpp`.
+- Touching bodies sleep and wake as a group. Removing or moving a body wakes what touched it.
+- A body's centre can never cross a static box, at any speed. Godot has no such guard.
+- Results are repeatable, and native and wasm agree bit for bit. Godot's own piles differ between
+  runs, so a pile can only be compared with Godot's on average.
+- `step` does not allocate once the world has held as many bodies and contacts as it will need.
+
+## Collision shapes
+
+`shapes.blood` is generated from `assets/art/d*.svg`. After changing the art or a tier:
+
+```sh
+python3 tools/gen_physics_shapes.py          # rewrite the table (needs Chrome, not Godot)
+python3 tools/gen_physics_shapes.py --check  # is it up to date?
+```
+
+The tier list (sizes, friction, bounce) is `TIERS` in that script, copied from `scripts/tiers.gd`.
+
+## Checking it
+
+```sh
+cd blood && blood test && blood check && blood lint
+tools/compare_physics/build.sh /tmp/sim.wasm
+node tools/compare_physics/compare.mjs /tmp/sim.wasm --bench   # wasm = native, and step times
+node tools/compare_physics/compare.mjs /tmp/sim.wasm           # against Godot as well
+```
+
+The last one needs `godot` 4.7 and an imported project; `--project DIR` points at another copy.
+`blood lint` advises against `Copy` on four structs over 64 bytes (`Contact`,
+`Joint`, `Pair`, `Rigid`); they are copied on purpose.
+
+Measured on 2026-12-27 (Apple silicon, node):
+
+| | Godot | here |
+|---|---|---|
+| resting height, 9 single drops | | within 0.5 px |
+| first impact, 14 single drops | | the same step |
+| mean top of 12 piles of 25 | y 696 | y 682 |
+| mean of each pile's deepest overlap | 0.77 px | 0.30 px |
+| bodies asleep at the end of a pile | 25 of 25 | 25 of 25 |
+| worst step, 40 bodies in wasm | | 0.44 ms |

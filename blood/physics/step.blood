@@ -1,0 +1,550 @@
+// One fixed step: gravity and damping, contacts, impulses, movement, sleep. A port of the
+// parts of Godot 4.7's godot_step_2d.cpp, godot_body_2d.cpp and godot_body_pair_2d.cpp
+// (MIT licence) that the game used.
+namespace physics
+
+/// Advances by `dt` seconds. Call it with the same `dt` (1/120) every time.
+pub fn World.step(mut w: World, dt: f32) requires dt > 0.0 {
+    w.events.clear()
+    if w.frozen { return }
+    w.apply_gravity(dt)
+    w.place(dt)
+    w.find_pairs()
+    w.find_islands()
+    w.prepare(dt)
+    solve(mut w.joints, mut w.motions, std.f32.PI / 8.0 / dt)
+    w.store()
+    w.move_bodies(dt)
+    w.settle(dt)
+    w.report()
+}
+
+priv fn World.apply_gravity(mut w: World, dt: f32) {
+    for r in mut w.bodies {
+        r.vx0 = r.body.vx
+        r.vy0 = r.body.vy
+        r.va0 = r.body.va
+        if !r.body.asleep {
+            let damp = (1.0 - dt * r.linear_damp).max(0.0)
+            r.body.vx *= damp
+            r.body.vy = r.body.vy * damp + w.gravity * dt
+            r.body.va *= (1.0 - dt * r.angular_damp).max(0.0)
+        }
+    }
+}
+
+/// Rotates every hull into world space and finds bounds, stretched over this step's motion.
+priv fn World.place(mut w: World, dt: f32) {
+    for r in mut w.bodies {
+        let b = r.body
+        let t = TIERS[b.tier]
+        let turn = b.angle.sin_cos()
+        let sin = turn.0
+        let cos = turn.1
+        let mx = if b.asleep { 0.0 } else { b.vx * dt }
+        let my = if b.asleep { 0.0 } else { b.vy * dt }
+        let all = Rect { x0: 1.0e10, y0: 1.0e10, x1: -1.0e10, y1: -1.0e10 }
+        for h in 0..pieces(b.tier) {
+            let q = Rect { x0: b.x - t.circle, y0: b.y - t.circle, x1: b.x + t.circle, y1: b.y + t.circle }
+            if t.hulls > 0 {
+                let base = HULL_STARTS[t.first_hull]
+                let first = HULL_STARTS[t.first_hull + h]
+                let end = HULL_STARTS[t.first_hull + h + 1]
+                let to = r.first_corner + first - base
+                for k in 0..end - first {
+                    let c = w.shape[first + k]
+                    w.corners[to + k] = Corner {
+                        x: cos * c.x - sin * c.y,
+                        y: sin * c.x + cos * c.y,
+                        nx: cos * c.nx - sin * c.ny,
+                        ny: sin * c.nx + cos * c.ny,
+                    }
+                }
+                q = bounds(w.corners.view_of()[to..to + end - first], b.x, b.y)
+            }
+            q = Rect { x0: q.x0 + mx.min(0.0), y0: q.y0 + my.min(0.0), x1: q.x1 + mx.max(0.0), y1: q.y1 + my.max(0.0) }
+            w.rects[r.first_rect + h] = q
+            all = Rect { x0: all.x0.min(q.x0), y0: all.y0.min(q.y0), x1: all.x1.max(q.x1), y1: all.y1.max(q.y1) }
+        }
+        r.cos = cos
+        r.sin = sin
+        r.rect = all
+    }
+}
+
+priv fn pair_key(a: u64, b: u64, piece_a: u64, piece_b: u64) -> u64 { a << 40 | b << 16 | piece_a << 8 | piece_b }
+
+priv fn touch_key(a: u64, b: u64) -> u64 { a << 32 | if b < FIRST_BODY { 0 } else { b } }
+
+priv fn wall_rect(q: Wall) -> Rect { Rect { x0: q.x - q.hx, y0: q.y - q.hy, x1: q.x + q.hx, y1: q.y + q.hy } }
+
+/// Lists every two pieces whose bounds overlap, in key order, keeping what last step knew.
+priv fn World.find_pairs(mut w: World) {
+    std.mem.swap(mut w.pairs, mut w.old_pairs)
+    w.pairs.clear()
+    let from: u64 = 0
+    for a in 0..w.bodies.len() {
+        let ra = w.bodies[a]
+        let na = pieces(ra.body.tier)
+        for b in 0..w.walls.len() {
+            let q = wall_rect(w.walls[b])
+            if meets(ra.rect, q) {
+                for h in 0..na {
+                    if meets(w.rects[ra.first_rect + h], q) { from = add_pair(mut w.pairs, w.old_pairs, from, a, b, h, 0) }
+                }
+            }
+        }
+        for b in a + 1..w.bodies.len() {
+            let rb = w.bodies[b]
+            if meets(ra.rect, rb.rect) {
+                for h in 0..na {
+                    let q = w.rects[ra.first_rect + h]
+                    if meets(q, rb.rect) {
+                        for k in 0..pieces(rb.body.tier) {
+                            if meets(q, w.rects[rb.first_rect + k]) {
+                                from = add_pair(mut w.pairs, w.old_pairs, from, a, FIRST_BODY + b, h, k)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Both lists ascend by key, so `from` walks the old one alongside. Returns where to look next.
+priv fn add_pair(mut pairs: Vec<Pair>, old: Vec<Pair>, from: u64, a: u64, b: u64, piece_a: u64, piece_b: u64) -> u64 {
+    let key = pair_key(a, b, piece_a, piece_b)
+    let at = from
+    while at < old.len() && old[at].key < key { at += 1 }
+    if at < old.len() && old[at].key == key {
+        pairs.push(old[at])
+        return at + 1
+    }
+    pairs.push(Pair { key, a, b, piece_a, piece_b })
+    at
+}
+
+priv fn root(island: Vec<u64>, i: u64) -> u64 {
+    let at = i
+    while island[at] != at { at = island[at] }
+    at
+}
+
+/// Groups bodies joined by pairs. One body awake keeps its whole island in play.
+priv fn World.find_islands(mut w: World) {
+    w.island.clear()
+    w.awake.clear()
+    for i in 0..w.bodies.len() {
+        w.island.push(i)
+        w.awake.push(false)
+    }
+    for p in w.pairs {
+        if p.b >= FIRST_BODY {
+            let a = root(w.island, p.a)
+            let b = root(w.island, p.b - FIRST_BODY)
+            // lowest index as the root keeps this independent of pair order
+            if a < b { w.island[b] = a } else { w.island[a] = b }
+        }
+    }
+    for i in 0..w.bodies.len() {
+        let top = root(w.island, i)
+        w.island[i] = top
+        if !w.bodies[i].body.asleep { w.awake[top] = true }
+    }
+}
+
+/// Finds the contacts of every pair in play, applies last step's impulses again and sets up the
+/// solver. Also notes who is touching.
+priv fn World.prepare(mut w: World, dt: f32) {
+    w.motions.clear()
+    for r in w.bodies {
+        w.motions.push(Motion { vx: r.body.vx, vy: r.body.vy, va: r.body.va, im: r.inv_mass, ii: r.inv_inertia })
+    }
+    let still = w.motions.len()
+    w.motions.push(Motion { vx: 0.0, vy: 0.0, va: 0.0, im: 0.0, ii: 0.0 })
+    w.joints.clear()
+    std.mem.swap(mut w.touches, mut w.old_touches)
+    w.touches.clear()
+    for i in 0..w.pairs.len() {
+        let p = w.pairs[i]
+        if !w.awake[w.island[p.a]] {
+            // asleep: whoever was touching still is
+            if find_touch(w.old_touches, touch_key(p.a, p.b)) is .Some(k) { note_touch(mut w.touches, w.old_touches[k]) }
+            continue
+        }
+        let a = w.bodies[p.a]
+        let is_wall = p.b < FIRST_BODY
+        let bx: f32 = 0.0
+        let by: f32 = 0.0
+        let cos: f32 = 1.0
+        let sin: f32 = 0.0
+        let friction: f32 = 0.0
+        let bounce: f32 = 0.0
+        let piece = Piece { kind: BOX, x: 0.0, y: 0.0, rx: 0.0 }
+        let vx0: f32 = 0.0
+        let vy0: f32 = 0.0
+        let va0: f32 = 0.0
+        if is_wall {
+            let q = w.walls[p.b]
+            bx = q.x - a.body.x
+            by = q.y - a.body.y
+            friction = q.friction
+            bounce = q.bounce
+            piece = Piece { kind: BOX, x: bx, y: by, rx: q.hx, ry: q.hy }
+        } else {
+            let b = w.bodies[p.b - FIRST_BODY]
+            bx = b.body.x - a.body.x
+            by = b.body.y - a.body.y
+            cos = b.cos
+            sin = b.sin
+            friction = b.friction
+            bounce = b.bounce
+            piece = piece_of(b, p.piece_b, bx, by)
+            vx0 = b.vx0
+            vy0 = b.vy0
+            va0 = b.va0
+        }
+        drop_stale(mut p, a, bx, by, cos, sin)
+        let hits = collide(w.corners, piece_of(a, p.piece_a, 0.0, 0.0), piece, p.sep_x, p.sep_y)
+        p.sep_x = hits.sep_x
+        p.sep_y = hits.sep_y
+        if hits.count > 0 { add_hit(mut p, hits.first, a, bx, by, cos, sin) }
+        if hits.count > 1 { add_hit(mut p, hits.second, a, bx, by, cos, sin) }
+        w.pairs[i] = p
+        if !hits.collided { continue }
+
+        let ib = if is_wall { still } else { p.b - FIRST_BODY }
+        for k in 0..p.count {
+            let c = if k == 0 { p.p0 } else { p.p1 }
+            let rax = a.cos * c.lax - a.sin * c.lay
+            let ray = a.sin * c.lax + a.cos * c.lay
+            let rbx = cos * c.lbx - sin * c.lby
+            let rby = sin * c.lbx + cos * c.lby
+            let depth = (rax - rbx - bx) * c.nx + (ray - rby - by) * c.ny
+            if depth <= 0.0 { continue }
+            note_touch(mut w.touches, Touch {
+                key: touch_key(p.a, p.b), a: p.a, b: p.b, wall: if is_wall { p.b } else { 0 },
+                x: a.body.x + rax, y: a.body.y + ray, depth,
+            })
+            let tx = c.ny
+            let ty = -c.nx
+            let ma = w.motions[p.a]
+            let mb = w.motions[ib]
+            // r.r - (r.n)^2 is (r x n)^2, for the normal and the tangent alike
+            let na = rax * c.ny - ray * c.nx
+            let nb = rbx * c.ny - rby * c.nx
+            let ta = rax * ty - ray * tx
+            let tb = rbx * ty - rby * tx
+            let im = ma.im + mb.im
+            // speed of approach before gravity acted, so resting contacts don't bounce
+            let dvx = vx0 - va0 * rby - a.vx0 + a.va0 * ray
+            let dvy = vy0 + va0 * rbx - a.vy0 - a.va0 * rax
+            let j = Joint {
+                pair: i,
+                second: k == 1,
+                a: p.a,
+                b: ib,
+                rax,
+                ray,
+                rbx,
+                rby,
+                nx: c.nx,
+                ny: c.ny,
+                mass_n: 1.0 / (im + ma.ii * na * na + mb.ii * nb * nb),
+                mass_t: 1.0 / (im + ma.ii * ta * ta + mb.ii * tb * tb),
+                mass_c: 1.0 / im,
+                bias: BIAS / dt * (depth - SLOP).max(0.0),
+                bounce: (a.bounce + bounce).max(0.0).min(1.0) * (dvx * c.nx + dvy * c.ny),
+                friction: a.friction.min(friction).abs(),
+                push: c.push,
+                drag: c.drag,
+                fix: c.fix,
+                fix_centre: c.fix_centre,
+            }
+            w.joints.push(j)
+            apply(mut w.motions, j, c.nx * c.push + tx * c.drag, c.ny * c.push + ty * c.drag)
+        }
+    }
+}
+
+priv fn piece_of(r: Rigid, h: u64, x: f32, y: f32) -> Piece {
+    let t = TIERS[r.body.tier]
+    if t.hulls == 0 { return Piece { kind: CIRCLE, x, y, rx: t.circle } }
+    let base = HULL_STARTS[t.first_hull]
+    Piece {
+        kind: HULL,
+        x,
+        y,
+        rx: 0.0,
+        first: r.first_corner + HULL_STARTS[t.first_hull + h] - base,
+        end: r.first_corner + HULL_STARTS[t.first_hull + h + 1] - base,
+    }
+}
+
+/// Drops points that weren't found again last step or whose two sides have drifted apart.
+priv fn drop_stale(mut p: Pair, a: Rigid, bx: f32, by: f32, cos: f32, sin: f32) {
+    let k: u64 = 0
+    while k < p.count {
+        let c = if k == 0 { p.p0 } else { p.p1 }
+        let gx = a.cos * c.lax - a.sin * c.lay
+        let gy = a.sin * c.lax + a.cos * c.lay
+        let hx = cos * c.lbx - sin * c.lby + bx
+        let hy = sin * c.lbx + cos * c.lby + by
+        let depth = (gx - hx) * c.nx + (gy - hy) * c.ny
+        let sx = hx + c.nx * depth - gx
+        let sy = hy + c.ny * depth - gy
+        if c.fresh && depth >= -MAX_SEPARATION && sx * sx + sy * sy <= MAX_SEPARATION * MAX_SEPARATION {
+            c.fresh = false
+            if k == 0 { p.p0 = c } else { p.p1 = c }
+            k += 1
+        } else {
+            if k == 0 { p.p0 = p.p1 }
+            p.count -= 1
+        }
+    }
+}
+
+/// Merges a new point into the pair: it replaces a nearby old one and inherits its impulses, or
+/// takes a free place, or ousts the shallowest.
+priv fn add_hit(mut p: Pair, h: Hit, a: Rigid, bx: f32, by: f32, cos: f32, sin: f32) {
+    let qx = h.bx - bx
+    let qy = h.by - by
+    let dx = h.ax - h.bx
+    let dy = h.ay - h.by
+    let len = (dx * dx + dy * dy).sqrt()
+    let c = Point {
+        lax: a.cos * h.ax + a.sin * h.ay,
+        lay: a.cos * h.ay - a.sin * h.ax,
+        lbx: cos * qx + sin * qy,
+        lby: cos * qy - sin * qx,
+        nx: if len > 0.0 { dx / len } else { 0.0 },
+        ny: if len > 0.0 { dy / len } else { 0.0 },
+        fresh: true,
+    }
+    for k in 0..p.count {
+        let o = if k == 0 { p.p0 } else { p.p1 }
+        if near(c.lax - o.lax, c.lay - o.lay) && near(c.lbx - o.lbx, c.lby - o.lby) {
+            c = Point { push: o.push, drag: o.drag, fix: o.fix, fix_centre: o.fix_centre, ..c }
+            if k == 0 { p.p0 = c } else { p.p1 = c }
+            return
+        }
+    }
+    if p.count == 0 {
+        p.p0 = c
+        p.count = 1
+        return
+    }
+    if p.count == 1 {
+        p.p1 = c
+        p.count = 2
+        return
+    }
+    let least = dx * c.nx + dy * c.ny
+    let d0 = depth_of(p.p0, a, bx, by, cos, sin)
+    let d1 = depth_of(p.p1, a, bx, by, cos, sin)
+    if d0 < least && d0 <= d1 { p.p0 = c } else if d1 < least { p.p1 = c }
+}
+
+priv fn near(dx: f32, dy: f32) -> bool { dx * dx + dy * dy < RECYCLE_RADIUS * RECYCLE_RADIUS }
+
+priv fn depth_of(c: Point, a: Rigid, bx: f32, by: f32, cos: f32, sin: f32) -> f32 {
+    let x = a.cos * c.lax - a.sin * c.lay - cos * c.lbx + sin * c.lby - bx
+    let y = a.sin * c.lax + a.cos * c.lay - sin * c.lbx - cos * c.lby - by
+    x * c.nx + y * c.ny
+}
+
+/// Impulse (`jx`, `jy`) on b, and its opposite on a.
+@inline
+priv fn apply(mut m: Vec<Motion>, j: Joint, jx: f32, jy: f32) {
+    let a = m[j.a]
+    a.vx -= jx * a.im
+    a.vy -= jy * a.im
+    a.va -= a.ii * (j.rax * jy - j.ray * jx)
+    m[j.a] = a
+    let b = m[j.b]
+    b.vx += jx * b.im
+    b.vy += jy * b.im
+    b.va += b.ii * (j.rbx * jy - j.rby * jx)
+    m[j.b] = b
+}
+
+/// Sequential impulses: visits every contact in turn, ITERATIONS times over.
+priv fn solve(mut joints: Vec<Joint>, mut motions: Vec<Motion>, max_turn: f32) {
+    for _ in 0..ITERATIONS {
+        for j in mut joints {
+            let a = motions[j.a]
+            let b = motions[j.b]
+            let nx = j.nx
+            let ny = j.ny
+
+            // push overlapping bodies apart, first with rotation, then the rest without
+            let fn1 = (b.fx - b.fa * j.rby - a.fx + a.fa * j.ray) * nx + (b.fy + b.fa * j.rbx - a.fy - a.fa * j.rax) * ny
+            let old_fix = j.fix
+            j.fix = (old_fix + (j.bias - fn1) * j.mass_n).max(0.0)
+            let f = j.fix - old_fix
+            a.fx -= nx * f * a.im
+            a.fy -= ny * f * a.im
+            a.fa += (a.ii * (j.ray * nx - j.rax * ny) * f).min(max_turn)
+            b.fx += nx * f * b.im
+            b.fy += ny * f * b.im
+            b.fa += (b.ii * (j.rbx * ny - j.rby * nx) * f).min(max_turn)
+            let fn2 = (b.fx - b.fa * j.rby - a.fx + a.fa * j.ray) * nx + (b.fy + b.fa * j.rbx - a.fy - a.fa * j.rax) * ny
+            if (j.bias - fn2).abs() > 0.001 {
+                let old = j.fix_centre
+                j.fix_centre = (old + (j.bias - fn2) * j.mass_c).max(0.0)
+                let g = j.fix_centre - old
+                a.fx -= nx * g * a.im
+                a.fy -= ny * g * a.im
+                b.fx += nx * g * b.im
+                b.fy += ny * g * b.im
+            }
+
+            // real impulses: normal, then friction limited by it
+            let dvx = b.vx - b.va * j.rby - a.vx + a.va * j.ray
+            let dvy = b.vy + b.va * j.rbx - a.vy - a.va * j.rax
+            let vn = dvx * nx + dvy * ny
+            let vt = dvx * ny - dvy * nx
+            let old_push = j.push
+            j.push = (old_push - (j.bounce + vn) * j.mass_n).max(0.0)
+            let limit = j.friction * j.push
+            let old_drag = j.drag
+            j.drag = (old_drag - vt * j.mass_t).max(-limit).min(limit)
+            let dn = j.push - old_push
+            let dt = j.drag - old_drag
+            let jx = nx * dn + ny * dt
+            let jy = ny * dn - nx * dt
+            a.vx -= jx * a.im
+            a.vy -= jy * a.im
+            a.va -= a.ii * (j.rax * jy - j.ray * jx)
+            b.vx += jx * b.im
+            b.vy += jy * b.im
+            b.va += b.ii * (j.rbx * jy - j.rby * jx)
+            motions[j.a] = a
+            motions[j.b] = b
+        }
+    }
+}
+
+/// Keeps the impulses for next step's head start.
+priv fn World.store(mut w: World) {
+    for j in w.joints {
+        let p = w.pairs[j.pair]
+        if j.second {
+            p.p1 = Point { push: j.push, drag: j.drag, fix: j.fix, fix_centre: j.fix_centre, ..p.p1 }
+        } else {
+            p.p0 = Point { push: j.push, drag: j.drag, fix: j.fix, fix_centre: j.fix_centre, ..p.p0 }
+        }
+        w.pairs[j.pair] = p
+    }
+}
+
+priv fn World.move_bodies(mut w: World, dt: f32) {
+    for i in 0..w.bodies.len() {
+        let m = w.motions[i]
+        let b = w.bodies[i].body
+        b.vx = m.vx
+        b.vy = m.vy
+        b.va = m.va
+        if !b.asleep {
+            let dx = (m.vx + m.fx) * dt
+            let dy = (m.vy + m.fy) * dt
+            let t = w.clear_path(b.x, b.y, dx, dy)
+            b.x += dx * t
+            b.y += dy * t
+            b.angle += (m.va + m.fa) * dt
+        }
+        w.bodies[i].body = b
+    }
+}
+
+/// How much of a move (0..1) keeps a body's centre out of every static box. Godot has no such
+/// guard; it only matters above roughly 7000 px/s, when a body could jump clean through a wall.
+priv fn World.clear_path(w: World, x: f32, y: f32, dx: f32, dy: f32) -> f32 {
+    let t: f32 = 1.0
+    for q in w.walls {
+        let r = wall_rect(q)
+        let inside = x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1
+        if !inside {
+            let sx = crossing(x, dx, r.x0, r.x1)
+            let sy = crossing(y, dy, r.y0, r.y1)
+            let enter = sx.lo.max(sy.lo)
+            if enter >= 0.0 && enter < t && enter < sx.hi.min(sy.hi) { t = enter }
+        }
+    }
+    t
+}
+
+/// When (as a fraction of the move `d`) a point at `p` is between `lo` and `hi`.
+priv fn crossing(p: f32, d: f32, lo: f32, hi: f32) -> Span {
+    if d == 0.0 {
+        return if p > lo && p < hi { Span { lo: -1.0e10, hi: 1.0e10 } } else { Span { lo: 1.0e10, hi: -1.0e10 } }
+    }
+    let a = (lo - p) / d
+    let b = (hi - p) / d
+    Span { lo: a.min(b), hi: a.max(b) }
+}
+
+/// An island sleeps once every body in it has been slow for long enough, and wakes as one.
+priv fn World.settle(mut w: World, dt: f32) {
+    for i in 0..w.bodies.len() {
+        if w.awake[w.island[i]] {
+            let b = w.bodies[i].body
+            let slow = b.va.abs() < SLEEP_SPIN && b.vx * b.vx + b.vy * b.vy < SLEEP_SPEED * SLEEP_SPEED
+            w.bodies[i].still = if slow { w.bodies[i].still + dt } else { 0.0 }
+        }
+    }
+    w.restless.clear()
+    for _ in 0..w.bodies.len() { w.restless.push(false) }
+    for i in 0..w.bodies.len() {
+        if w.bodies[i].still <= SLEEP_AFTER { w.restless[w.island[i]] = true }
+    }
+    for i in 0..w.bodies.len() {
+        let top = w.island[i]
+        if w.awake[top] { w.bodies[i].body.asleep = !w.restless[top] }
+    }
+}
+
+/// Position of `key` in a list that ascends by key.
+priv fn find_touch(touches: Vec<Touch>, key: u64) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = touches.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if touches[mid].key < key { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < touches.len() && touches[lo].key == key { .Some(lo) } else { .None }
+}
+
+/// Pairs come in key order, so another point of the same touch is always the last one noted.
+priv fn note_touch(mut touches: Vec<Touch>, t: Touch) {
+    let n = touches.len()
+    if n > 0 && touches[n - 1].key == t.key {
+        if t.depth > touches[n - 1].depth { touches[n - 1] = t }
+        return
+    }
+    touches.push(t)
+}
+
+/// Turns touches that weren't there last step into events.
+priv fn World.report(mut w: World) {
+    for t in w.touches {
+        if find_touch(w.old_touches, t.key) is .None {
+            let a = w.bodies[t.a]
+            let c = Contact {
+                a: a.body.id, b: .None, wall: t.wall, x: t.x, y: t.y,
+                a_vx: a.vx0, a_vy: a.vy0, b_vx: 0.0, b_vy: 0.0,
+                a_vx_after: a.body.vx, a_vy_after: a.body.vy, b_vx_after: 0.0, b_vy_after: 0.0,
+            }
+            if t.b >= FIRST_BODY {
+                let b = w.bodies[t.b - FIRST_BODY]
+                c.b = .Some(b.body.id)
+                c.b_vx = b.vx0
+                c.b_vy = b.vy0
+                c.b_vx_after = b.body.vx
+                c.b_vy_after = b.body.vy
+            }
+            w.events.push(c)
+        }
+    }
+}

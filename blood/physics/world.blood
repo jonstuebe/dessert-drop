@@ -4,6 +4,9 @@ namespace physics
 @derive(Copy, Eq)
 pub struct BodyId { raw: u64 }
 
+/// 0 for the first body added to its world, 1 for the next, and so on.
+pub fn BodyId.index(id: BodyId) -> u64 { id.raw - 1 }
+
 /// What `World.add_body` needs. `dessert(tier, x, y)` fills in everything as the game wants it.
 @derive(Copy)
 pub struct BodyDef {
@@ -62,70 +65,410 @@ pub struct Contact {
     b_vy_after: f32
 }
 
+/// Godot's project defaults, which the game never overrode.
+priv const WORLD_LINEAR_DAMP: f32 = 0.1
+priv const WORLD_ANGULAR_DAMP: f32 = 1.0
+priv const SLEEP_SPEED: f32 = 2.0
+priv const SLEEP_SPIN: f32 = 0.13962634
+priv const SLEEP_AFTER: f32 = 0.5
+priv const RECYCLE_RADIUS: f32 = 1.0
+priv const MAX_SEPARATION: f32 = 1.5
+priv const SLOP: f32 = 0.3
+priv const BIAS: f32 = 0.8
+/// Set in project.godot.
+priv const ITERATIONS: u64 = 24
+
+/// Second members of a pair below this are static boxes, the rest are bodies.
+priv const FIRST_BODY: u64 = 1024
+
+@derive(Copy)
+priv struct Wall { x: f32, y: f32, hx: f32, hy: f32, friction: f32, bounce: f32 }
+
+@derive(Copy)
+priv struct Rect { x0: f32, y0: f32, x1: f32, y1: f32 }
+
+/// A dynamic body with everything the solver needs.
+@derive(Copy)
+priv struct Rigid {
+    body: Body
+    friction: f32
+    bounce: f32
+    linear_damp: f32
+    angular_damp: f32
+    inv_mass: f32
+    inv_inertia: f32
+    /// Velocity as the step began.
+    vx0: f32
+    vy0: f32
+    va0: f32
+    cos: f32
+    sin: f32
+    still: f32
+    /// Its pieces in `rects`, and their rotated corners in `corners`.
+    first_rect: u64
+    first_corner: u64
+    rect: Rect
+}
+
+/// A contact point that lives as long as the pieces keep touching near it.
+@derive(Copy)
+priv struct Point {
+    lax: f32 = 0.0
+    lay: f32 = 0.0
+    lbx: f32 = 0.0
+    lby: f32 = 0.0
+    nx: f32 = 0.0
+    ny: f32 = 0.0
+    push: f32 = 0.0
+    drag: f32 = 0.0
+    fix: f32 = 0.0
+    fix_centre: f32 = 0.0
+    fresh: bool = false
+}
+
+/// Two pieces whose bounds overlap. `key` orders pairs by (a, b, piece of a, piece of b).
+@derive(Copy)
+priv struct Pair {
+    key: u64
+    a: u64
+    b: u64
+    piece_a: u64
+    piece_b: u64
+    sep_x: f32 = 0.0
+    sep_y: f32 = 0.0
+    count: u64 = 0
+    p0: Point = Point {}
+    p1: Point = Point {}
+}
+
+/// Velocities during solving. The `f` ones only push overlapping bodies apart: they move the
+/// body this step but never become real speed.
+@derive(Copy)
+priv struct Motion { vx: f32, vy: f32, va: f32, fx: f32 = 0.0, fy: f32 = 0.0, fa: f32 = 0.0, im: f32, ii: f32 }
+
+/// One contact point, unpacked for the solver's inner loop.
+@derive(Copy)
+priv struct Joint {
+    pair: u64
+    second: bool
+    a: u64
+    b: u64
+    rax: f32
+    ray: f32
+    rbx: f32
+    rby: f32
+    nx: f32
+    ny: f32
+    mass_n: f32
+    mass_t: f32
+    mass_c: f32
+    bias: f32
+    bounce: f32
+    friction: f32
+    push: f32
+    drag: f32
+    fix: f32
+    fix_centre: f32
+}
+
+/// `a` and `b` (a body index, or 0 for the walls) are touching.
+@derive(Copy)
+priv struct Touch { key: u64, a: u64, b: u64, wall: u64, x: f32, y: f32, depth: f32 }
+
 /// A physics world: gravity, static boxes and dynamic bodies. Units are game pixels,
 /// seconds and radians; y points down.
 pub struct World {
     priv gravity: f32
-    priv bodies: Vec<Body>
+    priv frozen: bool
+    priv next_id: u64
+    /// Body-local corners of every hull, and each tier's inertia per unit mass.
+    priv shape: Vec<Corner>
+    priv inertia: Vec<f32>
+    priv walls: Vec<Wall>
+    /// Oldest first, so ids ascend.
+    priv bodies: Vec<Rigid>
+    priv corners: Vec<Corner>
+    priv rects: Vec<Rect>
+    priv pairs: Vec<Pair>
+    priv old_pairs: Vec<Pair>
+    priv touches: Vec<Touch>
+    priv old_touches: Vec<Touch>
     priv events: Vec<Contact>
+    priv motions: Vec<Motion>
+    priv joints: Vec<Joint>
+    priv island: Vec<u64>
+    priv awake: Vec<bool>
+    priv restless: Vec<bool>
 }
 
 /// An empty world pulled down at `gravity` px/s^2 (the game uses 1750).
 pub fn World.new(gravity: f32) -> World {
-    World { gravity, bodies: [], events: [] }
+    let shape: Vec<Corner> = Vec.with_capacity(POINTS.len() / 2)
+    for h in 0..HULL_STARTS.len() - 1 {
+        let first = HULL_STARTS[h]
+        let end = HULL_STARTS[h + 1]
+        for i in first..end {
+            let j = if i + 1 == end { first } else { i + 1 }
+            let x = POINTS[2 * i]
+            let y = POINTS[2 * i + 1]
+            let ex = POINTS[2 * j] - x
+            let ey = POINTS[2 * j + 1] - y
+            let len = (ex * ex + ey * ey).sqrt()
+            shape.push(Corner { x, y, nx: ey / len, ny: -ex / len })
+        }
+    }
+    let inertia: Vec<f32> = Vec.with_capacity(TIERS.len())
+    for t in TIERS { inertia.push(inertia_per_mass(shape, t)) }
+    World {
+        gravity,
+        frozen: false,
+        next_id: 1,
+        shape: move shape,
+        inertia: move inertia,
+        walls: [],
+        bodies: Vec.with_capacity(64),
+        corners: Vec.with_capacity(4096),
+        rects: Vec.with_capacity(512),
+        pairs: Vec.with_capacity(1024),
+        old_pairs: Vec.with_capacity(1024),
+        touches: Vec.with_capacity(256),
+        old_touches: Vec.with_capacity(256),
+        events: Vec.with_capacity(256),
+        motions: Vec.with_capacity(65),
+        joints: Vec.with_capacity(1024),
+        island: Vec.with_capacity(64),
+        awake: Vec.with_capacity(64),
+        restless: Vec.with_capacity(64),
+    }
+}
+
+/// Moment of inertia per unit mass, worked out Godot's way: mass is shared between hulls by the
+/// area of their bounds (grown a little), and each counts as if centred on the body.
+priv fn inertia_per_mass(shape: Vec<Corner>, t: TierShape) -> f32 {
+    if t.hulls == 0 { return t.circle * t.circle / 2.0 }
+    let areas: f32 = 0.0
+    let total: f32 = 0.0
+    for h in t.first_hull..t.first_hull + t.hulls {
+        let r = bounds(shape[HULL_STARTS[h]..HULL_STARTS[h + 1]], 0.0, 0.0)
+        let w = r.x1 - r.x0
+        let d = r.y1 - r.y0
+        let grow = (w + d) * 0.05
+        let area = (w + grow) * (d + grow)
+        areas += area
+        total += area * (w * w + d * d) / 12.0
+    }
+    total / areas
+}
+
+priv fn bounds(corners: [Corner], x: f32, y: f32) -> Rect {
+    let r = Rect { x0: 1.0e10, y0: 1.0e10, x1: -1.0e10, y1: -1.0e10 }
+    for c in corners {
+        r.x0 = if c.x < r.x0 { c.x } else { r.x0 }
+        r.y0 = if c.y < r.y0 { c.y } else { r.y0 }
+        r.x1 = if c.x > r.x1 { c.x } else { r.x1 }
+        r.y1 = if c.y > r.y1 { c.y } else { r.y1 }
+    }
+    Rect { x0: r.x0 + x, y0: r.y0 + y, x1: r.x1 + x, y1: r.y1 + y }
+}
+
+priv fn meets(a: Rect, b: Rect) -> bool {
+    a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1
 }
 
 /// Adds a static box centred on (`x`, `y`) and returns its index. All boxes together count as
 /// one wall for contact events, like the single StaticBody2D in the Godot game.
-pub fn World.add_box(mut w: World, x: f32, y: f32, width: f32, height: f32, friction: f32, bounce: f32) -> u64 { 0 }
+pub fn World.add_box(mut w: World, x: f32, y: f32, width: f32, height: f32, friction: f32, bounce: f32) -> u64
+    requires w.walls.len() < FIRST_BODY
+{
+    w.walls.push(Wall { x, y, hx: width / 2.0, hy: height / 2.0, friction, bounce })
+    w.walls.len() - 1
+}
 
 /// Adds a dynamic body, awake.
-pub fn World.add_body(mut w: World, def: BodyDef) -> BodyId { BodyId { raw: 0 } }
+pub fn World.add_body(mut w: World, def: BodyDef) -> BodyId
+    requires def.tier < TIERS.len() && def.mass > 0.0
+{
+    let id = BodyId { raw: w.next_id }
+    w.next_id += 1
+    let first_rect: u64 = 0
+    let first_corner: u64 = 0
+    if w.bodies.len() > 0 {
+        let last = w.bodies[w.bodies.len() - 1]
+        first_rect = last.first_rect + pieces(last.body.tier)
+        first_corner = last.first_corner + corner_count(last.body.tier)
+    }
+    let r = Rigid {
+        body: Body { id, tier: def.tier, x: def.x, y: def.y, angle: def.angle, vx: def.vx, vy: def.vy, va: def.va, asleep: false },
+        friction: def.friction,
+        bounce: def.bounce,
+        linear_damp: def.linear_damp + WORLD_LINEAR_DAMP,
+        angular_damp: def.angular_damp + WORLD_ANGULAR_DAMP,
+        inv_mass: 1.0 / def.mass,
+        inv_inertia: 1.0 / (w.inertia[def.tier] * def.mass),
+        vx0: def.vx,
+        vy0: def.vy,
+        va0: def.va,
+        cos: 1.0,
+        sin: 0.0,
+        still: 0.0,
+        first_rect,
+        first_corner,
+        rect: Rect { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 },
+    }
+    w.bodies.push(r)
+    for _ in 0..pieces(def.tier) { w.rects.push(r.rect) }
+    for _ in 0..corner_count(def.tier) { w.corners.push(Corner { x: 0.0, y: 0.0, nx: 0.0, ny: 0.0 }) }
+    id
+}
+
+/// Collision pieces of a tier: its hulls, or its one circle.
+priv fn pieces(tier: u64) -> u64 { if TIERS[tier].hulls == 0 { 1 } else { TIERS[tier].hulls } }
+
+priv fn corner_count(tier: u64) -> u64 {
+    let t = TIERS[tier]
+    HULL_STARTS[t.first_hull + t.hulls] - HULL_STARTS[t.first_hull]
+}
+
+/// Where a body sits in `bodies`, or `None` when it is gone.
+priv fn World.index_of(w: World, id: BodyId) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = w.bodies.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if w.bodies[mid].body.id.raw < id.raw { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < w.bodies.len() && w.bodies[lo].body.id == id { .Some(lo) } else { .None }
+}
 
 /// Removes a body and wakes whatever touched it. False if the id is gone already.
-pub fn World.remove_body(mut w: World, id: BodyId) -> bool { false }
+pub fn World.remove_body(mut w: World, id: BodyId) -> bool {
+    let .Some(gone) = w.index_of(id) else { return false }
+    w.wake_neighbours(gone)
+    let tier = w.bodies[gone].body.tier
+    for i in gone + 1..w.bodies.len() {
+        let r = w.bodies[i]
+        r.first_rect -= pieces(tier)
+        r.first_corner -= corner_count(tier)
+        w.bodies[i - 1] = r
+    }
+    w.bodies.truncate(w.bodies.len() - 1)
+    // rects and corners are rebuilt every step, so only their number matters
+    w.rects.truncate(w.rects.len() - pieces(tier))
+    w.corners.truncate(w.corners.len() - corner_count(tier))
+    let kept: u64 = 0
+    for i in 0..w.pairs.len() {
+        let p = w.pairs[i]
+        if p.a != gone && p.b != FIRST_BODY + gone {
+            p.a = if p.a > gone { p.a - 1 } else { p.a }
+            p.b = if p.b > FIRST_BODY + gone { p.b - 1 } else { p.b }
+            p.key = pair_key(p.a, p.b, p.piece_a, p.piece_b)
+            w.pairs[kept] = p
+            kept += 1
+        }
+    }
+    w.pairs.truncate(kept)
+    kept = 0
+    for i in 0..w.touches.len() {
+        let t = w.touches[i]
+        if t.a != gone && t.b != FIRST_BODY + gone {
+            t.a = if t.a > gone { t.a - 1 } else { t.a }
+            t.b = if t.b > FIRST_BODY + gone { t.b - 1 } else { t.b }
+            t.key = touch_key(t.a, t.b)
+            w.touches[kept] = t
+            kept += 1
+        }
+    }
+    w.touches.truncate(kept)
+    true
+}
+
+priv fn World.wake_neighbours(mut w: World, i: u64) {
+    for k in 0..w.pairs.len() {
+        let p = w.pairs[k]
+        if p.b == FIRST_BODY + i { w.bodies[p.a].body.asleep = false }
+        if p.a == i && p.b >= FIRST_BODY { w.bodies[p.b - FIRST_BODY].body.asleep = false }
+    }
+}
 
 /// The body's current state, or `None` once it has been removed.
-pub fn World.body(w: World, id: BodyId) -> Option<Body> { .None }
+pub fn World.body(w: World, id: BodyId) -> Option<Body> {
+    let .Some(i) = w.index_of(id) else { return .None }
+    .Some(w.bodies[i].body)
+}
 
 /// How many bodies are in the world; `body_at(0..body_count())` visits them oldest first.
 pub fn World.body_count(w: World) -> u64 { w.bodies.len() }
 
 /// The `i`th oldest body. Traps past the end.
-pub fn World.body_at(w: World, i: u64) -> Body { w.bodies[i] }
+pub fn World.body_at(w: World, i: u64) -> Body { w.bodies[i].body }
 
-/// Setters wake the body. Each returns false if the id is gone.
-pub fn World.set_position(mut w: World, id: BodyId, x: f32, y: f32) -> bool { false }
+/// Moves a body, waking it and whatever touched it. False if the id is gone, like every setter.
+pub fn World.set_position(mut w: World, id: BodyId, x: f32, y: f32) -> bool {
+    let .Some(i) = w.index_of(id) else { return false }
+    w.wake_neighbours(i)
+    w.bodies[i].body.x = x
+    w.bodies[i].body.y = y
+    w.bodies[i].body.asleep = false
+    true
+}
 
-pub fn World.set_angle(mut w: World, id: BodyId, angle: f32) -> bool { false }
+/// Turns a body, waking it and whatever touched it.
+pub fn World.set_angle(mut w: World, id: BodyId, angle: f32) -> bool {
+    let .Some(i) = w.index_of(id) else { return false }
+    w.wake_neighbours(i)
+    w.bodies[i].body.angle = angle
+    w.bodies[i].body.asleep = false
+    true
+}
 
-pub fn World.set_velocity(mut w: World, id: BodyId, vx: f32, vy: f32) -> bool { false }
+/// Sets the linear velocity and wakes the body.
+pub fn World.set_velocity(mut w: World, id: BodyId, vx: f32, vy: f32) -> bool {
+    let .Some(i) = w.index_of(id) else { return false }
+    w.bodies[i].body.vx = vx
+    w.bodies[i].body.vy = vy
+    w.bodies[i].body.asleep = false
+    true
+}
 
-pub fn World.set_angular_velocity(mut w: World, id: BodyId, va: f32) -> bool { false }
+/// Sets the angular velocity and wakes the body.
+pub fn World.set_angular_velocity(mut w: World, id: BodyId, va: f32) -> bool {
+    let .Some(i) = w.index_of(id) else { return false }
+    w.bodies[i].body.va = va
+    w.bodies[i].body.asleep = false
+    true
+}
 
-pub fn World.wake(mut w: World, id: BodyId) -> bool { false }
+pub fn World.wake(mut w: World, id: BodyId) -> bool {
+    let .Some(i) = w.index_of(id) else { return false }
+    w.bodies[i].body.asleep = false
+    true
+}
 
-pub fn World.wake_all(mut w: World) {}
+pub fn World.wake_all(mut w: World) {
+    for r in mut w.bodies { r.body.asleep = false }
+}
 
 /// Stops the world for good (game over): later steps do nothing and report nothing.
-pub fn World.freeze_all(mut w: World) {}
-
-/// Advances by `dt` seconds. Call it with the same `dt` (1/120) every time.
-pub fn World.step(mut w: World, dt: f32) {}
+pub fn World.freeze_all(mut w: World) { w.frozen = true }
 
 /// Contacts that began in the last step; `contact(0..contact_count())`.
 pub fn World.contact_count(w: World) -> u64 { w.events.len() }
 
+/// The `i`th contact of the last step. Traps past the end.
 pub fn World.contact(w: World, i: u64) -> Contact { w.events[i] }
 
-pub fn tier_count() -> u64 { 9 }
+/// Number of dessert tiers in the baked table.
+pub fn tier_count() -> u64 { TIERS.len() }
 
-/// Drawn size of a tier, in game pixels: `Tiers.radius` and `Tiers.size`.
-pub fn tier_radius(tier: u64) -> f32 { 0.0 }
+/// Drawn size of a tier, in game pixels: the old `Tiers.radius` and `Tiers.size`.
+pub fn tier_radius(tier: u64) -> f32 { TIERS[tier].radius }
 
-pub fn tier_width(tier: u64) -> f32 { 0.0 }
+pub fn tier_width(tier: u64) -> f32 { TIERS[tier].width }
 
-pub fn tier_height(tier: u64) -> f32 { 0.0 }
+pub fn tier_height(tier: u64) -> f32 { TIERS[tier].height }
 
-/// The definition `Dessert.setup` builds for a tier: mass, friction, bounce and damping.
-pub fn dessert(tier: u64, x: f32, y: f32) -> BodyDef { BodyDef { tier, mass: 1.0, x, y } }
+/// The definition `Dessert.setup` built for a tier: mass, friction, bounce and damping.
+pub fn dessert(tier: u64, x: f32, y: f32) -> BodyDef {
+    let t = TIERS[tier]
+    BodyDef { tier, mass: (t.width * t.height / 1000.0).max(1.0), friction: t.friction, bounce: t.bounce, x, y }
+}

@@ -1,0 +1,59 @@
+// Runs a list of drops in the jar and hands every step back to compare.mjs.
+namespace harness
+
+pub extern service Env {
+    fn now() -> f64 = "env_now"
+}
+
+/// `spawns` rows: step, tier, x, y, angle, vx, vy, va. `states` gets steps x bodies rows of
+/// x, y, angle, vx, vy, va, asleep; `events` rows of step, a, b (-1 for the walls), speed
+/// before, speed after; `times` the milliseconds of each step. Returns the number of events.
+@export("sim_run")
+pub fn run(spawns: [f32], steps: u32, mut states: [f32], mut events: [f32], mut times: [f64]) -> u32 needs { Env } {
+    let w = physics.World.new(1750.0)
+    w.add_box(42.0, 732.0, 80.0, 1144.0, 0.25, 0.05)
+    w.add_box(678.0, 732.0, 80.0, 1144.0, 0.25, 0.05)
+    w.add_box(360.0, 1304.0, 756.0, 80.0, 0.25, 0.05)
+    let total = spawns.len() / 8
+    let added: u64 = 0
+    let count: u64 = 0
+    for s in 0..steps.to_u64() {
+        while added < total && spawns[added * 8].to_u64() <= s {
+            let k = added * 8
+            let d = physics.dessert(spawns[k + 1].to_u64(), spawns[k + 2], spawns[k + 3])
+            w.add_body(physics.BodyDef { angle: spawns[k + 4], vx: spawns[k + 5], vy: spawns[k + 6], va: spawns[k + 7], ..d })
+            added += 1
+        }
+        let from = Env.now()
+        w.step(1.0 / 120.0)
+        times[s] = Env.now() - from
+        for i in 0..w.body_count() {
+            let b = w.body_at(i)
+            let k = (s * total + i) * 7
+            states[k] = b.x
+            states[k + 1] = b.y
+            states[k + 2] = b.angle
+            states[k + 3] = b.vx
+            states[k + 4] = b.vy
+            states[k + 5] = b.va
+            states[k + 6] = if b.asleep { 1.0 } else { 0.0 }
+        }
+        for i in 0..w.contact_count() {
+            let c = w.contact(i)
+            let k = count * 5
+            if k + 5 <= events.len() {
+                events[k] = s.to_f32()
+                events[k + 1] = c.a.index().to_f32()
+                events[k + 2] = if c.b is .Some(b) { b.index().to_f32() } else { -1.0 }
+                let bx = c.a_vx - c.b_vx
+                let by = c.a_vy - c.b_vy
+                events[k + 3] = (bx * bx + by * by).sqrt()
+                let ax = c.a_vx_after - c.b_vx_after
+                let ay = c.a_vy_after - c.b_vy_after
+                events[k + 4] = (ax * ax + ay * ay).sqrt()
+                count += 1
+            }
+        }
+    }
+    count.to_u32()
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "harness"
+    deps: [Dep { name: "physics", source: .Path { path: "../physics" } }]
+    ffi: Ffi { symbols: ["env_now", "sim_run"], common: Link { ld_flags: ["--allow-undefined"] } }
+}
