@@ -4,6 +4,10 @@
 //   tools/compare_physics/build.sh /tmp/sim.wasm
 //   node tools/compare_physics/compare.mjs /tmp/sim.wasm --project DIR   # both engines
 //   node tools/compare_physics/compare.mjs /tmp/sim.wasm --bench         # wasm step times only
+//   node tools/compare_physics/compare.mjs /tmp/sim.wasm --before OLD.wasm OLD.json
+//
+// The last one compares two builds of blood/physics, to see what new art does to the piles. Make
+// OLD.wasm with the older checkout's build.sh and OLD.json with its gen_physics_shapes.py --json.
 //
 // The Godot half needs `godot` 4.7 on PATH, and in DIR a checkout from before the Godot game was
 // removed from this repository, imported with `godot --headless --path DIR --import`. It runs in
@@ -21,12 +25,14 @@ const root = flag("--project");
 const FLOOR = 1264;
 
 // ---------- blood ----------
-let now = () => performance.now();
-const { instance } = await WebAssembly.instantiate(readFileSync(args[0]), { env: { env_now: () => now() } });
-const wasm = instance.exports;
-wasm.__wasm_call_ctors();
+async function load(file) {
+  const { instance } = await WebAssembly.instantiate(readFileSync(file), { env: { env_now: () => performance.now() } });
+  instance.exports.__wasm_call_ctors();
+  return instance.exports;
+}
+const sim = await load(args[0]);
 
-function runBlood({ spawns, steps }) {
+function runBlood({ spawns, steps }, wasm = sim) {
   const n = spawns.length, maxEvents = 20000;
   const sizes = [n * 8 * 4, steps * n * 7 * 4, maxEvents * 5 * 4, steps * 8];
   const at = sizes.map((s) => wasm.blood_alloc(s, 16) >>> 0);
@@ -171,6 +177,36 @@ async function runGodot() {
   return runs;
 }
 
+/** How high piles stand and how desserts come to rest, with the shapes before and after a change. */
+async function compareBuilds(oldWasm, oldJson) {
+  const builds = [["before", await load(oldWasm), JSON.parse(readFileSync(oldJson))], ["after", sim, shapes]];
+  const turned = (a) => Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) * 180 / Math.PI;
+  console.log("60 piles of 25        top y    spread   overlap px   settle s   contacts");
+  for (const [name, wasm, table] of builds) {
+    shapes = table;
+    const all = Array.from({ length: 60 }, (_, k) => {
+      const sc = { steps: 2400, spawns: drops(k + 1, 25, [0, 1, 1, 2, 2, 3, 3, 4], 50) };
+      const run = runBlood(sc, wasm);
+      return { ...measure(run, sc), contacts: run.events.length };
+    });
+    const mean = (key) => all.reduce((n, m) => n + m[key], 0) / all.length;
+    const spread = Math.sqrt(all.reduce((n, m) => n + (m.top - mean("top")) ** 2, 0) / all.length);
+    console.log(`${name.padEnd(16)} ${f(mean("top"), 1)} ${f(spread, 1)}    ${f(Math.max(...all.map((m) => m.overlap)))}  ${f(mean("settle"))}  ${f(mean("contacts"), 0)}`);
+  }
+  console.log("\n300 drops each, how they come to rest: upright, on the side, upside down (%)");
+  for (let t = 0; t < 9; t++) {
+    for (const [name, wasm] of builds) {
+      const r = random(t + 1), count = [0, 0, 0];
+      for (let i = 0; i < 300; i++) {
+        const spawn = [0, t, 360, 500, (r() - 0.5) * 6.28, (r() - 0.5) * 200, 240, (r() - 0.5) * 4];
+        const a = turned(runBlood({ spawns: [spawn], steps: 1200 }, wasm).states.at(-1)[0][2]);
+        count[a < 45 ? 0 : a < 135 ? 1 : 2]++;
+      }
+      console.log(`tier ${t} ${name.padEnd(8)} ${count.map((n) => f(n / 3, 0)).join("")}`);
+    }
+  }
+}
+
 if (args.includes("--bench")) {
   checkSameAsNative();
   bench();
@@ -180,6 +216,10 @@ const tmp = mkdtempSync(join(tmpdir(), "compare-physics-"));
 const jsonShapes = join(tmp, "shapes.json");
 execFileSync("python3", [join(here, "../gen_physics_shapes.py"), "--check", "--json", jsonShapes]);
 shapes = JSON.parse(readFileSync(jsonShapes));
+if (args.includes("--before")) {
+  await compareBuilds(...args.slice(args.indexOf("--before") + 1));
+  process.exit();
+}
 const godot = await runGodot();
 if (args.includes("--keep")) console.log("kept", tmp);
 
