@@ -2,7 +2,7 @@
 	"name": "dessert-drop",
 	"private": true,
 	"scripts": {
-		"build": "bash tools/build_web.sh",
+		"build": "node tools/build_web.mjs",
 		"preview": "wrangler dev",
 		"deploy": "wrangler deploy",
 		"deploy:preview": "wrangler preview"

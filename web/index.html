@@ -7,8 +7,8 @@
 		<meta name="apple-mobile-web-app-title" content="Dessert Drop">
 		<meta name="mobile-web-app-capable" content="yes">
 		<meta name="apple-mobile-web-app-capable" content="yes">
-		<title>$GODOT_PROJECT_NAME</title>
-		<!-- Link previews. og.png comes from web/public (copied in by tools/build_web.sh; regenerate with tools/gen_og.py, option 3). -->
+		<title>Dessert Drop</title>
+		<!-- Link previews. og.png comes from web/public (copied in by tools/build_web.mjs; regenerate with tools/gen_og.py, option 3). -->
 		<meta name="description" content="Drop two desserts, bake something bigger. A cozy merge game you can play right in your browser.">
 		<meta property="og:type" content="website">
 		<meta property="og:site_name" content="Dessert Drop">
@@ -24,7 +24,6 @@
 		<meta name="twitter:title" content="Dessert Drop">
 		<meta name="twitter:description" content="Drop two desserts, bake something bigger. A cozy merge game you can play right in your browser.">
 		<meta name="twitter:image" content="https://dessert-drop.jonstuebe.com/og.png">
-		<!-- Dessert Drop web shell: on-brand preloader. Keep the Godot placeholders (dollar-sign GODOT_ names) intact. -->
 		<style>
 @font-face {
 	font-family: 'Lilita One';
@@ -692,7 +691,9 @@ body {
 	.dessert { width: 72px; height: 72px; }
 }
 		</style>
-		$GODOT_HEAD_INCLUDE
+		<link rel="icon" type="image/png" href="index.icon.png">
+		<link rel="apple-touch-icon" href="index.apple-touch-icon.png">
+		<link rel="manifest" href="index.manifest.json">
 	</head>
 	<body>
 		<canvas id="canvas">
@@ -718,7 +719,7 @@ body {
 				</div>
 				<div id="status-error" role="alert">
 					<h2>Oh crumbs!</h2>
-					<p>The game couldn't start.</p>
+					<p id="status-problem">The game couldn't start.</p>
 					<div id="status-notice"></div>
 					<button id="status-retry" type="button">Try again</button>
 				</div>
@@ -755,122 +756,56 @@ body {
 			</div>
 		</div>
 
-		<script src="$GODOT_URL"></script>
-		<script>
-const GODOT_CONFIG = $GODOT_CONFIG;
-const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
-const engine = new Engine(GODOT_CONFIG);
+		<script type="module">
+// Preloader: loads and starts the game (host.js), and shows what went wrong if it cannot.
+const overlay = document.getElementById('status');
+const track = document.getElementById('status-track');
+const fill = document.getElementById('status-fill');
+const text = document.getElementById('status-text');
+const pctLabel = document.getElementById('status-pct');
 
-(function () {
-	const statusOverlay = document.getElementById('status');
-	const statusTrack = document.getElementById('status-track');
-	const statusFill = document.getElementById('status-fill');
-	const statusText = document.getElementById('status-text');
-	const statusPct = document.getElementById('status-pct');
-	const statusNotice = document.getElementById('status-notice');
+document.getElementById('status-retry').addEventListener('click', () => window.location.reload());
 
-	let initializing = true;
+function setProgress(done, total) {
+	const pct = Math.min(100, Math.floor((done / total) * 100));
+	track.classList.remove('indeterminate');
+	fill.style.width = pct + '%';
+	track.setAttribute('aria-valuenow', String(pct));
+	pctLabel.textContent = pct + '%';
+	text.textContent = pct >= 100 ? 'Almost ready…' : 'Baking…';
+}
 
-	document.getElementById('status-retry').addEventListener('click', () => window.location.reload());
+function showError(err) {
+	console.error(err);
+	document.getElementById('status-notice').textContent = (err && err.message) || String(err || 'An unknown error occurred.');
+	overlay.classList.remove('done');
+	overlay.classList.add('error');
+	document.body.append(overlay); // it has been taken out if the game was already running
+}
 
-	// Godot's preloader throws (instead of rejecting startGame) when a file fails to
-	// download, which would leave the bar stuck; surface those errors while starting up.
-	window.addEventListener('error', (e) => {
-		if (initializing) {
-			displayFailureNotice(e.error || e.message);
-		}
-	});
-	window.addEventListener('unhandledrejection', (e) => {
-		if (initializing) {
-			displayFailureNotice(e.reason);
-		}
-	});
+function stopped(err) {
+	document.getElementById('status-problem').textContent = 'The game had to stop. Your coins and best score are safe.';
+	showError(err);
+}
 
-	function setProgress(current, total) {
-		if (!initializing) {
-			return;
-		}
-		if (current > 0 && total > 0) {
-			const pct = Math.min(100, Math.floor((current / total) * 100));
-			statusTrack.classList.remove('indeterminate');
-			statusFill.style.width = pct + '%';
-			statusTrack.setAttribute('aria-valuenow', String(pct));
-			statusPct.textContent = pct + '%';
-			statusText.textContent = pct >= 100 ? 'Almost ready…' : 'Baking…';
-		} else {
-			// total unknown (no Content-Length) or not started yet
-			statusTrack.classList.add('indeterminate');
-			statusTrack.removeAttribute('aria-valuenow');
-			statusPct.textContent = '';
-			statusText.textContent = current > 0 ? 'Baking… ' + (current / 1048576).toFixed(1) + ' MB' : 'Warming up the oven…';
-		}
-	}
+function ready() {
+	text.textContent = 'Ready!';
+	// let the first frames draw underneath, then fade the preloader out
+	requestAnimationFrame(() => requestAnimationFrame(() => {
+		overlay.classList.add('done');
+		setTimeout(() => overlay.classList.contains('done') && overlay.remove(), 600);
+		window.dispatchEvent(new Event('dessertdrop:ready'));
+	}));
+}
 
-	function hideStatus() {
-		initializing = false;
-		statusText.textContent = 'Ready!';
-		// let the first frames draw underneath, then fade the preloader out
-		requestAnimationFrame(() => requestAnimationFrame(() => {
-			statusOverlay.classList.add('done');
-			setTimeout(() => statusOverlay.remove(), 600);
-			window.dispatchEvent(new Event('dessertdrop:ready'));
-		}));
-	}
+if ('serviceWorker' in navigator) {
+	// not worth stopping for: without it the game only needs a connection to start
+	navigator.serviceWorker.register('index.service.worker.js').catch((err) => console.warn(err));
+}
 
-	function displayFailureNotice(err) {
-		console.error(err);
-		let text = 'An unknown error occurred.';
-		if (err instanceof Error) {
-			text = err.message;
-		} else if (typeof err === 'string') {
-			text = err;
-		}
-		statusNotice.textContent = text;
-		statusOverlay.classList.remove('done');
-		statusOverlay.classList.add('error');
-		initializing = false;
-	}
-
-	const missing = Engine.getMissingFeatures({
-		threads: GODOT_THREADS_ENABLED,
-	});
-
-	if (missing.length !== 0) {
-		if (GODOT_CONFIG['serviceWorker'] && GODOT_CONFIG['ensureCrossOriginIsolationHeaders'] && 'serviceWorker' in navigator) {
-			let serviceWorkerRegistrationPromise;
-			try {
-				serviceWorkerRegistrationPromise = navigator.serviceWorker.getRegistration();
-			} catch (err) {
-				serviceWorkerRegistrationPromise = Promise.reject(new Error('Service worker registration failed.'));
-			}
-			// There's a chance that installing the service worker would fix the issue
-			Promise.race([
-				serviceWorkerRegistrationPromise.then((registration) => {
-					if (registration != null) {
-						return Promise.reject(new Error('Service worker already exists.'));
-					}
-					return registration;
-				}).then(() => engine.installServiceWorker()),
-				// For some reason, `getRegistration()` can stall
-				new Promise((resolve) => {
-					setTimeout(() => resolve(), 2000);
-				}),
-			]).then(() => {
-				// Reload if there was no error.
-				window.location.reload();
-			}).catch((err) => {
-				console.error('Error while registering service worker:', err);
-			});
-		} else {
-			displayFailureNotice('Your browser is missing features the game needs:\n' + missing.join('\n'));
-		}
-	} else {
-		setProgress(0, 0);
-		engine.startGame({
-			'onProgress': setProgress,
-		}).then(hideStatus, displayFailureNotice);
-	}
-}());
+import('./host.js')
+	.then(({ start }) => start(document.getElementById('canvas'), setProgress, stopped))
+	.then(ready, showError);
 		</script>
 		<script>
 // "Add to Home Screen" sheet: once the game is up on a phone or tablet browser,
@@ -1242,13 +1177,13 @@ const engine = new Engine(GODOT_CONFIG);
 }());
 		</script>
 		<script>
-// "New version" banner. Godot's service worker serves the game cache-first, so
+// "New version" banner. The service worker serves the game cache-first, so
 // after a deploy the browser installs the new worker in the background and then
 // leaves it waiting until every tab of the game is closed (for an installed iOS
 // app, that can be days). This spots the waiting worker, also checks for one
 // whenever the game comes back to the foreground, and offers a refresh. It never
 // interrupts a game in progress: the banner waits for a break between games,
-// and "Play again" picks the update up by itself (game.gd).
+// and "Play again" picks the update up by itself (host.js).
 (function () {
 	if (!('serviceWorker' in navigator)) {
 		return;
@@ -1341,7 +1276,7 @@ const engine = new Engine(GODOT_CONFIG);
 	});
 	setInterval(check, CHECK_EVERY_MS);
 
-	// the engine registers the service worker as the game starts
+	// the preloader registers the service worker as the game starts
 	window.addEventListener('dessertdrop:ready', () => {
 		navigator.serviceWorker.getRegistration().then((reg) => {
 			if (reg) {
@@ -1351,7 +1286,7 @@ const engine = new Engine(GODOT_CONFIG);
 		navigator.serviceWorker.ready.then(watch);
 	}, { once: true });
 
-	// called from game.gd
+	// called from host.js
 	window.dessertDropUpdate = {
 		// a game is underway: hold the banner until it ends
 		setRunActive(active) {
