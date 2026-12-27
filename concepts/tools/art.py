@@ -21,16 +21,17 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "assets/art"
 FRONT = 0.75  # how strongly the front of the jar shows over the desserts
 RADIUS = [24.985, 43.0373, 56.8797, 65.9804, 78.5167, 95.7904, 119.738, 153.2646, 200.7767]
-WIDTH = [65.0, 86.0, 113.8, 138.6, 129.5, 191.6, 239.5, 322.0, 321.0]
-HEIGHT = [27.5, 86.0, 113.8, 99.0, 153.0, 191.6, 239.5, 230.0, 401.6]
+# half the box of each dessert in stage pixels, as in art.blood
+HALF_W = [34, 41, 57, 69, 66, 96, 122, 165, 168]
+HALF_H = [15, 42, 58, 50, 92, 96, 122, 135, 220]
 DESSERTS = ["d0_sprinkle", "d1_chip", "d2_cookie", "d3_macaron", "d4_cupcake", "d5_donut", "d6_pie", "d7_cake", "d8_wedding"]
 # light angles, output pixels per stage pixel, webp quality
-SHEETS = [(8, 2.6, 88), (8, 2.1, 86), (8, 1.8, 84), (8, 1.8, 84), (8, 1.8, 84), (8, 1.75, 82), (8, 1.75, 80), (8, 1.75, 80), (8, 1.7, 80)]
-COLS = 4
+SHEETS = [(8, 2.6, 88), (8, 2.1, 86), (8, 1.8, 84), (8, 1.8, 84), (8, 1.8, 84), (8, 1.75, 82), (6, 1.75, 80), (6, 1.7, 80), (6, 1.7, 80)]
+COLS = {8: 4, 6: 3}
 # name: asset, box in stage pixels, output pixels per stage pixel, quality
 PIECES = {
     "logo": (13, (6, 8, 288, 176), 2, 88), "score_card": (14, (440, 20, 132, 96), 2, 88),
-    "plate": (15, (24, 1332, 120, 120), 2.5, 86), "coin": (16, (176, 1368, 48, 48), 3, 88),
+    "plate": (15, (24, 1332, 120, 120), 3.6, 84), "coin": (16, (176, 1368, 48, 48), 3, 88),
     "coin_pill": (17, (165, 1360, 128, 64), 2, 88), "help": (18, (626, 1366, 52, 52), 2, 88),
     "perk_pop": (19, (308, 1344, 104, 104), 2.5, 86), "perk_sweep": (20, (412, 1344, 104, 104), 2.5, 86),
     "perk_upgrade": (21, (516, 1344, 104, 104), 2.5, 86), "icing": (22, None, 1.8, 84),
@@ -89,7 +90,7 @@ def save(name, px, quality, **entry):
 
 
 def logical(t):
-    return np.ceil(WIDTH[t]) + 14, np.ceil(HEIGHT[t]) + 14
+    return 2 * HALF_W[t] + 14, 2 * HALF_H[t] + 14
 
 
 def dessert(t):
@@ -98,12 +99,13 @@ def dessert(t):
     w, h = round(lw * scale), round(lh * scale)
     *lit, cover = stills(t + 1, turns, turns + 1, w, h)
     cells = [cut(c, cover.mean(-1), w, h) for c in lit]
-    rows = -(-turns // COLS)
-    sheet = np.zeros((rows * h, min(COLS, turns) * w, 4), np.float32)
+    cols = COLS[turns]
+    rows = turns // cols
+    sheet = np.zeros((rows * h, cols * w, 4), np.float32)
     for i, c in enumerate(cells):
-        sheet[i // COLS * h:(i // COLS + 1) * h, i % COLS * w:(i % COLS + 1) * w] = c
+        sheet[i // cols * h:(i // cols + 1) * h, i % cols * w:(i % cols + 1) * w] = c
     k = RADIUS[t] / 30
-    save(DESSERTS[t], sheet, quality, w=round(lw / k, 3), h=round(lh / k, 3), frames=turns, cols=min(COLS, turns), cell=[w, h])
+    save(DESSERTS[t], sheet, quality, w=round(lw / k, 3), h=round(lh / k, 3), frames=turns, cols=cols, cell=[w, h])
 
 
 def loop(a, w, fade):
@@ -122,10 +124,14 @@ def room():
     a = loop(a, round(720 * s), round(56 * s))
     row = lambda y: round((y + 160) * s)
     # the wall runs a little behind the worktop, whose top edge fades in over it
-    save("bg_wall", a[:row(1240)], 80, x=0, y=-160, w=720, h=1400, repeat="x")
+    save("bg_wall", a[:row(1240)], 90, x=0, y=-160, w=720, h=1400, repeat="x")
     c = a[row(1200):]
+    # calm the sun on the green front: white labels sit on it
+    front = np.arange(c.shape[0]) > round(143 * s)
+    mid = np.median(c[front], (0, 1))
+    c[front] = mid + (c[front] - mid) * 0.35
     alpha = np.clip((np.arange(c.shape[0]) / s - 2) / 10, 0, 1)[:, None, None]
-    save("counter", np.dstack([c, np.broadcast_to(alpha, c.shape[:2] + (1,))]), 80, x=0, y=1200, w=720, h=420, repeat="x",
+    save("counter", np.dstack([c, np.broadcast_to(alpha, c.shape[:2] + (1,))]), 90, x=0, y=1200, w=720, h=420, repeat="x",
          below="#%02x%02x%02x" % tuple((np.median(c[-4:], (0, 1)) * 255).astype(int)))
 
 
@@ -176,8 +182,22 @@ def jar():
     pane = np.clip(1 - (white - black) / np.maximum(plain, 0.05), 0, 1).mean(-1) * cover
     a = np.clip(np.maximum(pane, black.max(-1)), 0, 1)
     a = np.where(cover > 0.5, np.clip((a - 0.05) / 0.95, 0, 1), 0)
+    # inside the outline the streaks fade out at their ends instead of stopping dead
+    inner = ndimage.gaussian_filter(ndimage.binary_erosion(cover > 0.5, iterations=round(34 * s)).astype(np.float32), 12)
+    a = a * (1 - inner) + ndimage.gaussian_filter(a, (40, 5)) * inner
+    black = black * (1 - inner[..., None]) + ndimage.gaussian_filter(black, (40, 5, 0)) * inner[..., None]
     px = np.dstack([np.clip(black / np.maximum(a, 0.05)[..., None], 0, 1), a * FRONT])
     save("jar_front", down(px, pw, ph), 80, x=20, y=390, w=w, h=h)
+
+
+def thrown(px, s):
+    """Add 24 stage pixels at the right and bottom, and a soft shadow down there."""
+    big = np.pad(px, ((0, 24 * s), (0, 24 * s), (0, 0)))
+    shade = ndimage.gaussian_filter(np.roll(big[..., 3], (12 * s, 11 * s), (0, 1)), 3.5 * s) * 0.42
+    a = big[..., 3] + (1 - big[..., 3]) * shade
+    ink = np.array([0.07, 0.16, 0.12], np.float32)
+    rgb = big[..., :3] * big[..., 3:] + ink * ((1 - big[..., 3]) * shade)[..., None]
+    return np.dstack([rgb / np.maximum(a, 1 / 255)[..., None], a])
 
 
 def piece(name):
@@ -187,7 +207,10 @@ def piece(name):
     lit, cover = stills(asset, 1, 2, pw, ph, 3)
     where = {"x": frame[0], "y": frame[1]} if frame else {}
     extra = {"slice": [34, 34, 34, 34]} if name == "score_card" else {"slice": [32, 28, 32, 28]} if name == "coin_pill" else {}
-    save(name, cut(lit, cover.mean(-1), pw, ph), quality, w=w, h=h, **where, **extra)
+    px = cut(lit, cover.mean(-1), pw, ph)
+    if name == "logo":  # it never moves, so it brings its shadow on the wall along
+        px, w, h = thrown(px, s), w + 24, h + 24
+    save(name, px, quality, w=w, h=h, **where, **extra)
 
 
 def bit(i):
@@ -222,4 +245,5 @@ for entries in done:
     book["art"].update(entries)
 book["art"] = dict(sorted(book["art"].items()))
 path.write_text(json.dumps(book, indent=1) + "\n")
-print("total", sum(e["bytes"] for e in book["art"].values()))
+print("total", sum(e["bytes"] for e in book["art"].values()), "bytes,",
+      round(sum(e["px"][0] * e["px"][1] * 4 for e in book["art"].values()) / 1e6, 1), "MB decoded")

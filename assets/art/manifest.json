@@ -11,7 +11,7 @@
     1152,
     2240
    ],
-   "bytes": 35844
+   "bytes": 58440
   },
   "coin": {
    "file": "coin.webp",
@@ -23,7 +23,7 @@
     144,
     144
    ],
-   "bytes": 4998
+   "bytes": 5292
   },
   "coin_pill": {
    "file": "coin_pill.webp",
@@ -41,7 +41,7 @@
     256,
     128
    ],
-   "bytes": 5920
+   "bytes": 5900
   },
   "counter": {
    "file": "counter.webp",
@@ -50,92 +50,92 @@
    "w": 720,
    "h": 420,
    "repeat": "x",
-   "below": "#22523e",
+   "below": "#245540",
    "px": [
     1152,
     672
    ],
-   "bytes": 9458
+   "bytes": 13698
   },
   "d0_sprinkle": {
    "file": "d0_sprinkle.webp",
-   "w": 94.857,
-   "h": 50.43,
+   "w": 98.459,
+   "h": 52.832,
    "frames": 8,
    "cols": 4,
    "cell": [
-    205,
-    109
+    213,
+    114
    ],
    "px": [
-    820,
-    218
+    852,
+    228
    ],
-   "bytes": 20236
+   "bytes": 21660
   },
   "d1_chip": {
    "file": "d1_chip.webp",
-   "w": 69.707,
-   "h": 69.707,
+   "w": 66.919,
+   "h": 68.313,
    "frames": 8,
    "cols": 4,
    "cell": [
-    210,
-    210
+    202,
+    206
    ],
    "px": [
-    840,
-    420
+    808,
+    412
    ],
-   "bytes": 34470
+   "bytes": 32316
   },
   "d2_cookie": {
    "file": "d2_cookie.webp",
    "w": 67.511,
-   "h": 67.511,
+   "h": 68.566,
    "frames": 8,
    "cols": 4,
    "cell": [
     230,
-    230
+    234
    ],
    "px": [
     920,
-    460
+    468
    ],
-   "bytes": 58770
+   "bytes": 60120
   },
   "d3_macaron": {
    "file": "d3_macaron.webp",
-   "w": 69.566,
-   "h": 51.379,
+   "w": 69.111,
+   "h": 51.834,
    "frames": 8,
    "cols": 4,
    "cell": [
-    275,
-    203
+    274,
+    205
    ],
    "px": [
-    1100,
-    406
+    1096,
+    410
    ],
-   "bytes": 51640
+   "bytes": 50136
   },
   "d4_cupcake": {
    "file": "d4_cupcake.webp",
-   "w": 55.02,
-   "h": 63.808,
+   "w": 55.784,
+   "h": 75.653,
    "frames": 8,
    "cols": 4,
    "cell": [
-    259,
-    301
+    263,
+    356
    ],
    "px": [
-    1036,
-    602
+    1052,
+    712
    ],
-   "bytes": 70260
+   "bytes": 72550
   },
   "d5_donut": {
    "file": "d5_donut.webp",
@@ -151,55 +151,55 @@
     1440,
     720
    ],
-   "bytes": 90382
+   "bytes": 92744
   },
   "d6_pie": {
    "file": "d6_pie.webp",
-   "w": 63.639,
-   "h": 63.639,
-   "frames": 8,
-   "cols": 4,
+   "w": 64.641,
+   "h": 64.641,
+   "frames": 6,
+   "cols": 3,
    "cell": [
-    444,
-    444
+    452,
+    452
    ],
    "px": [
-    1776,
-    888
+    1356,
+    904
    ],
-   "bytes": 200058
+   "bytes": 162966
   },
   "d7_cake": {
    "file": "d7_cake.webp",
-   "w": 65.769,
-   "h": 47.761,
-   "frames": 8,
-   "cols": 4,
+   "w": 67.335,
+   "h": 55.59,
+   "frames": 6,
+   "cols": 3,
    "cell": [
-    588,
-    427
+    585,
+    483
    ],
    "px": [
-    2352,
-    854
+    1755,
+    966
    ],
-   "bytes": 197058
+   "bytes": 178804
   },
   "d8_wedding": {
    "file": "d8_wedding.webp",
-   "w": 50.056,
-   "h": 62.159,
-   "frames": 8,
-   "cols": 4,
+   "w": 52.297,
+   "h": 67.837,
+   "frames": 6,
+   "cols": 3,
    "cell": [
-    570,
-    707
+    595,
+    772
    ],
    "px": [
-    2280,
-    1414
+    1785,
+    1544
    ],
-   "bytes": 272044
+   "bytes": 244210
   },
   "fx_crumb": {
    "file": "fx_crumb.webp",
@@ -210,7 +210,7 @@
     84,
     96
    ],
-   "bytes": 1720
+   "bytes": 1770
   },
   "fx_drop": {
    "file": "fx_drop.webp",
@@ -221,7 +221,7 @@
     84,
     96
    ],
-   "bytes": 1296
+   "bytes": 1314
   },
   "fx_petal": {
    "file": "fx_petal.webp",
@@ -232,7 +232,7 @@
     84,
     96
    ],
-   "bytes": 1788
+   "bytes": 1858
   },
   "fx_shard": {
    "file": "fx_shard.webp",
@@ -243,7 +243,7 @@
     84,
     96
    ],
-   "bytes": 1304
+   "bytes": 1294
   },
   "fx_sprinkle": {
    "file": "fx_sprinkle.webp",
@@ -254,7 +254,7 @@
     84,
     96
    ],
-   "bytes": 1042
+   "bytes": 1070
   },
   "help": {
    "file": "help.webp",
@@ -266,7 +266,7 @@
     104,
     104
    ],
-   "bytes": 2678
+   "bytes": 2752
   },
   "icing": {
    "file": "icing.webp",
@@ -276,7 +276,7 @@
     972,
     270
    ],
-   "bytes": 36824
+   "bytes": 38054
   },
   "jar_back": {
    "file": "jar_back.webp",
@@ -288,7 +288,7 @@
     1088,
     1520
    ],
-   "bytes": 247954
+   "bytes": 246774
   },
   "jar_front": {
    "file": "jar_front.webp",
@@ -300,19 +300,19 @@
     1088,
     1520
    ],
-   "bytes": 81880
+   "bytes": 50494
   },
   "logo": {
    "file": "logo.webp",
-   "w": 288,
-   "h": 176,
+   "w": 312,
+   "h": 200,
    "x": 6,
    "y": 8,
    "px": [
-    576,
-    352
+    624,
+    400
    ],
-   "bytes": 41454
+   "bytes": 43378
   },
   "perk_pop": {
    "file": "perk_pop.webp",
@@ -324,7 +324,7 @@
     260,
     260
    ],
-   "bytes": 14450
+   "bytes": 15032
   },
   "perk_sweep": {
    "file": "perk_sweep.webp",
@@ -336,7 +336,7 @@
     260,
     260
    ],
-   "bytes": 14220
+   "bytes": 14370
   },
   "perk_upgrade": {
    "file": "perk_upgrade.webp",
@@ -348,7 +348,7 @@
     260,
     260
    ],
-   "bytes": 13482
+   "bytes": 13762
   },
   "plate": {
    "file": "plate.webp",
@@ -357,10 +357,10 @@
    "x": 24,
    "y": 1332,
    "px": [
-    300,
-    300
+    432,
+    432
    ],
-   "bytes": 13454
+   "bytes": 24036
   },
   "score_card": {
    "file": "score_card.webp",
@@ -378,7 +378,7 @@
     264,
     192
    ],
-   "bytes": 9214
+   "bytes": 9114
   },
   "shelf": {
    "file": "shelf.webp",
@@ -392,7 +392,7 @@
     1296,
     540
    ],
-   "bytes": 49176
+   "bytes": 45344
   }
  }
 }

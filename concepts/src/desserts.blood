@@ -31,17 +31,17 @@ pub fn dessert(mut k: Kitchen, tier: u64) -> Vec<Part> {
 
 priv fn sprinkle(mut k: Kitchen) -> Vec<Part> {
     let out: Vec<Part> = []
-    let m = k.add(capsule(0.1375, 0.1875))
+    let m = k.add(capsule(0.1475, 0.186))
     put(mut out, m, .CandyA, squash(1.0))
-    face(mut out, k, 0.0, 0.035, 0.13, 0.058, .Open, 0.0)
+    face(mut out, k, 0.0, 0.035, 0.1415, 0.058, .Open, 0.0)
     out
 }
 
 priv fn chip(mut k: Kitchen) -> Vec<Part> {
     let out: Vec<Part> = []
     let m = k.add(turned([
-        0.0, -0.41, 0.2, -0.412, 0.335, -0.395, 0.405, -0.31, 0.412, -0.2, 0.37, -0.07, 0.28, 0.04
-        0.18, 0.14, 0.105, 0.24, 0.055, 0.33, 0.026, 0.395, 0.0, 0.415
+        0.0, -0.385, 0.19, -0.385, 0.31, -0.362, 0.388, -0.28, 0.404, -0.17, 0.378, -0.05, 0.3, 0.05
+        0.205, 0.145, 0.118, 0.24, 0.058, 0.33, 0.026, 0.395, 0.0, 0.415
     ], 72))
     put(mut out, m, .Choc, squash(0.85))
     face(mut out, k, 0.0, -0.14, 0.338, 0.092, .Open, 1.0)
@@ -76,7 +76,7 @@ priv fn cookie(mut k: Kitchen) -> Vec<Part> {
 priv fn macaron(mut k: Kitchen) -> Vec<Part> {
     let out: Vec<Part> = []
     let shell = k.add(turned([
-        0.0, 0.1, 0.55, 0.1, 0.655, 0.12, 0.688, 0.19, 0.655, 0.3, 0.55, 0.405, 0.36, 0.47, 0.16, 0.49, 0.0, 0.495
+        0.0, 0.1, 0.55, 0.1, 0.655, 0.12, 0.686, 0.18, 0.635, 0.28, 0.515, 0.377, 0.34, 0.438, 0.16, 0.462, 0.0, 0.467
     ], 96))
     put(mut out, shell, .Lilac, squash(0.72))
     put(mut out, shell, .Lilac, posed(0.0, 0.0, 0.0, std.f32.PI, 1.0, 1.0, 0.72))
@@ -92,14 +92,14 @@ priv fn macaron(mut k: Kitchen) -> Vec<Part> {
     put(mut out, feet, .LilacFoot, posed(0.0, 0.0, 0.0, std.f32.PI, 1.0, 1.0, 0.72))
     let fill = k.add(drum(0.625, -0.09, 0.09, 0.06, 96))
     put(mut out, fill, .Cream, squash(0.72))
-    face(mut out, k, 0.0, 0.3, 0.488, 0.092, .Asleep, 0.62)
+    face(mut out, k, 0.0, 0.29, 0.486, 0.092, .Asleep, 0.62)
     out
 }
 
 priv fn cupcake(mut k: Kitchen) -> Vec<Part> {
     let out: Vec<Part> = []
     let cup = bloodshot.mesh_lathe_fluted([
-        q2(0.0, -0.765), q2(0.43, -0.765), q2(0.452, -0.74), q2(0.50, -0.5), q2(0.555, -0.24), q2(0.60, -0.04), q2(0.585, -0.03), q2(0.0, -0.05)
+        q2(0.0, -0.715), q2(0.405, -0.715), q2(0.428, -0.69), q2(0.478, -0.48), q2(0.532, -0.24), q2(0.585, -0.04), q2(0.585, -0.03), q2(0.0, -0.05)
     ], 216, 26u32, 0.024)
     put(mut out, k.add(move cup), .Wrap, squash(0.8))
     // three rolled turns of frosting around a hidden core
@@ -108,12 +108,12 @@ priv fn cupcake(mut k: Kitchen) -> Vec<Part> {
     for i in 0..61 {
         let t = i.to_f32() / 60.0
         let a = t * std.f32.TAU * 3.15 - 0.6
-        let r = 0.45 * (1.0 - t) + 0.01
-        pts.push(v(r * std.f32.cos(a), 0.05 + 0.53 * t, r * std.f32.sin(a)))
-        rad.push(0.193 * (1.0 - 0.72 * t))
+        let r = 0.468 * (1.0 - std.f32.pow(t, 1.25)) + 0.01
+        pts.push(v(r * std.f32.cos(a), 0.03 + 0.55 * t, r * std.f32.sin(a)))
+        rad.push(0.172 * (1.0 - 0.46 * t))
     }
     let swirl = tube(pts, rad, v(0.0, 1.0, 0.0), 22)
-    swirl.push_mesh(bloodshot.Mesh3D.sphere(0.193, 1), bloodshot.Transform3D.at(pts[0]))
+    swirl.push_mesh(bloodshot.Mesh3D.sphere(0.172, 1), bloodshot.Transform3D.at(pts[0]))
     swirl.push_mesh(turned([0.0, -0.06, 0.56, -0.05, 0.5, 0.15, 0.26, 0.4, 0.0, 0.56], 48), bloodshot.Transform3D {})
     put(mut out, k.add(move swirl), .Frost, squash(0.8))
     let bit = k.add(capsule(0.019, 0.04))
@@ -122,13 +122,13 @@ priv fn cupcake(mut k: Kitchen) -> Vec<Part> {
         let x = bits[i * 3]
         let y = bits[i * 3 + 1]
         let r = 0.63 - 0.72 * std.f32.max(y - 0.05, 0.0)
-        let z = 0.8 * std.f32.sqrt(std.f32.max(r * r - x * x, 0.0)) - 0.01
+        let z = 0.8 * std.f32.sqrt(std.f32.max(r * r - x * x, 0.0)) + 0.015
         put(mut out, bit, candy(i + 1), posed(x, y, z, bits[i * 3 + 2] + 0.5, 1.0, 1.0, 1.0))
     }
     put(mut out, k.ball, .Cherry, posed(0.0, 0.66, 0.0, 0.0, 0.115, 0.108, 0.115))
-    let stem = k.add(tube([v(0.0, 0.74, 0.0), v(0.03, 0.8, 0.0), v(0.09, 0.84, 0.01)], [0.014, 0.012, 0.016], v(0.0, 0.0, 1.0), 10))
+    let stem = k.add(tube([v(0.0, 0.74, 0.0), v(0.05, 0.83, 0.0), v(0.16, 0.89, 0.01), v(0.27, 0.91, 0.01)], [0.018, 0.016, 0.018, 0.03], v(0.0, 0.0, 1.0), 10))
     put(mut out, stem, .Stem, squash(1.0))
-    face(mut out, k, 0.0, -0.36, 0.455, 0.088, .Smiling, 0.62)
+    face(mut out, k, 0.0, -0.36, 0.424, 0.088, .Smiling, 0.84)
     out
 }
 
@@ -184,7 +184,7 @@ priv fn pie(mut k: Kitchen) -> Vec<Part> {
     let rim = bloodshot.Mesh3D {}
     let ball = bloodshot.Mesh3D.sphere(1.0, 2)
     for i in 0..20 {
-        let a = std.f32.TAU * (i.to_f32() + 0.5) / 20.0
+        let a = std.f32.TAU * i.to_f32() / 20.0
         rim.push_mesh(ball, posed(1.035 * std.f32.cos(a), 1.035 * std.f32.sin(a), 0.03, a, 0.172, 0.158, 0.17))
     }
     put(mut out, k.add(move rim), .Crust, squash(1.0))
@@ -225,12 +225,12 @@ priv fn pie(mut k: Kitchen) -> Vec<Part> {
 priv fn cake(mut k: Kitchen) -> Vec<Part> {
     let out: Vec<Part> = []
     let kz = FLAT
-    put(mut out, k.add(drum(1.6, -1.15, -1.03, 0.055, 128)), .Gold, squash(kz))
-    put(mut out, k.add(drum(1.42, -1.03, 0.5, 0.09, 128)), .Sponge, squash(kz))
-    put(mut out, k.add(drum(1.436, -0.72, -0.5, 0.03, 128)), .Cream, squash(kz))
+    put(mut out, k.add(drum(1.645, -1.08, -0.96, 0.055, 128)), .Gold, squash(kz))
+    put(mut out, k.add(drum(1.46, -0.96, 0.5, 0.09, 128)), .Sponge, squash(kz))
+    put(mut out, k.add(drum(1.476, -0.72, -0.5, 0.03, 128)), .Cream, squash(kz))
     for i in 0..13 {
         let a = std.f32.PI * (i.to_f32() + 0.5) / 13.0
-        put(mut out, k.ball, .Cherry, posed(1.435 * std.f32.cos(a), -0.61, kz * 1.435 * std.f32.sin(a), 0.0, 0.058, 0.058, 0.04))
+        put(mut out, k.ball, .Cherry, posed(1.475 * std.f32.cos(a), -0.61, kz * 1.475 * std.f32.sin(a), 0.0, 0.058, 0.058, 0.04))
     }
     // icing: a cap with drips running down the side
     let icing = sheet(360, 40) { a, b =>
@@ -241,40 +241,40 @@ priv fn cake(mut k: Kitchen) -> Vec<Part> {
         if b < 0.45 {
             let q = b / 0.45
             let e = std.f32.min(q, 1.0)
-            v(1.44 * e * std.f32.cos(t), 0.62, 1.44 * e * std.f32.sin(t))
+            v(1.49 * e * std.f32.cos(t), 0.62, 1.49 * e * std.f32.sin(t))
         } else if b < 0.62 {
             let w = (b - 0.45) / 0.17 * std.f32.PI * 0.5
-            let r = 1.44 + 0.08 * std.f32.sin(w)
+            let r = 1.49 + 0.08 * std.f32.sin(w)
             v(r * std.f32.cos(t), 0.54 + 0.08 * std.f32.cos(w), r * std.f32.sin(t))
         } else {
             let q = (b - 0.62) / 0.38
             let y = 0.54 + (low - 0.54) * q
-            let r = 1.40 + 0.12 * std.f32.sqrt(std.f32.max(1.0 - q * q * q * q * q * q, 0.0))
+            let r = 1.45 + 0.12 * std.f32.sqrt(std.f32.max(1.0 - q * q * q * q * q * q, 0.0))
             v(r * std.f32.cos(t), y, r * std.f32.sin(t))
         }
     }
     put(mut out, k.add(move icing), .Pink, squash(kz))
     let puff = k.add(cream_puff())
     for i in 0..5 {
-        put(mut out, puff, .Cream, posed(-1.16 + 0.58 * i.to_f32(), 0.6, 0.2, 0.0, 0.95, 0.95, 0.8))
+        put(mut out, puff, .Cream, posed(-1.16 + 0.58 * i.to_f32(), 0.6, 0.2, 0.0, 1.22, 1.08, 0.85))
     }
     let berry = k.add(turned([0.0, -0.25, 0.06, -0.235, 0.15, -0.11, 0.2, 0.04, 0.175, 0.14, 0.09, 0.18, 0.0, 0.17], 48))
     let calyx = k.add(leaf_star())
     for i in 0..3 {
         let x = -0.72 + 0.72 * i.to_f32()
-        let lift = if i == 1 { 0.03f32 } else { 0.0f32 }
+        let lift = if i == 1 { 0.08f32 } else { 0.0f32 }
         let tip = 0.12 * (i.to_f32() - 1.0)
-        put(mut out, berry, .Straw, posed(x, 0.84 + lift, 0.36, 0.0 - tip, 1.12, 1.12, 1.0))
-        put(mut out, calyx, .Leaf, posed(x + 0.18 * tip, 1.035 + lift, 0.36, 0.0 - tip, 1.15, 1.0, 1.1))
+        put(mut out, berry, .Straw, posed(x, 0.96 + lift, 0.36, 0.0 - tip, 1.22, 1.24, 1.05))
+        put(mut out, calyx, .Leaf, posed(x + 0.18 * tip, 1.175 + lift, 0.36, 0.0 - tip, 1.3, 1.5, 1.2))
         for s in 0..9 {
             let row = s / 3
             let yy = 0.09 - 0.1 * row.to_f32()
             let w = 0.19 - 0.045 * row.to_f32()
             let xx = w * 0.72 * ((s % 3).to_f32() - 1.0) + (if row == 1 { 0.03f32 } else { 0.0f32 })
-            put(mut out, k.ball, .Seed, posed(x + xx, 0.84 + lift + yy, 0.36 + std.f32.sqrt(std.f32.max(w * w * 1.18 - xx * xx, 0.0)) * 1.0, 0.0, 0.013, 0.021, 0.01))
+            put(mut out, k.ball, .Seed, posed(x + xx, 0.96 + lift + yy, 0.36 + std.f32.sqrt(std.f32.max(w * w * 1.45 - xx * xx, 0.0)) * 1.05, 0.0, 0.013, 0.021, 0.01))
         }
     }
-    face(mut out, k, 0.0, -0.13, kz * 1.42 + 0.005, 0.155, .Smiling, 0.18)
+    face(mut out, k, 0.0, -0.13, kz * 1.46 + 0.005, 0.155, .Smiling, 0.18)
     out
 }
 
@@ -344,9 +344,9 @@ pub fn heart() -> bloodshot.Mesh3D {
 priv fn wedding(mut k: Kitchen) -> Vec<Part> {
     let out: Vec<Part> = []
     let kz = 0.5f32
-    let radii = [1.6f32, 1.21, 0.86]
-    let lows = [-2.0f32, -0.44, 0.66]
-    let highs = [-0.4f32, 0.7, 1.6]
+    let radii = [1.635f32, 1.25, 0.9]
+    let lows = [-1.94f32, -0.44, 0.66]
+    let highs = [-0.38f32, 0.72, 1.63]
     let bead = 0.055f32
     for i in 0..3 {
         let r = radii[i]
@@ -378,7 +378,7 @@ priv fn wedding(mut k: Kitchen) -> Vec<Part> {
     let r = k.add(rose())
     let l = k.add(leaf_mesh())
     let spray = [
-        0.7f32, 1.32, 0.2, 0.86, 0.98, 0.21, 0.72, 0.66, 0.15, 1.1, 0.42, 0.2, 1.26, 0.12, 0.15, 1.2, -0.3, 0.23
+        0.8f32, 1.3, 0.2, 0.96, 0.94, 0.23, 0.76, 0.66, 0.15, 1.17, 0.42, 0.2, 1.3, 0.12, 0.16, 1.33, -0.3, 0.26
         -1.2, -0.95, 0.23, -1.33, -1.34, 0.17, -0.98, -1.36, 0.19
     ]
     for i in 0..9 {
@@ -389,15 +389,15 @@ priv fn wedding(mut k: Kitchen) -> Vec<Part> {
         let z = kz * std.f32.sqrt(std.f32.max(base * base - x * x, 0.02)) + 0.02
         put(mut out, r, .Rose, posed(x, y, z, i.to_f32() * 1.7, s, s, s))
     }
-    let leaves = [0.52f32, 1.18, 2.8, 0.98, 0.72, 0.5, 1.02, 0.18, 3.0, 1.38, -0.12, 0.6, -1.0, -1.12, 0.5, -1.42, -1.12, 2.3]
+    let leaves = [0.52f32, 1.18, 2.8, 0.98, 0.72, 0.5, 1.02, 0.18, 3.0, 1.08, -0.16, 2.6, -1.0, -1.12, 0.5, -1.42, -1.12, 2.3]
     for i in 0..6 {
         let x = leaves[i * 3]
         let y = leaves[i * 3 + 1]
         put(mut out, l, .Leaf, posed(x, y, kz * 0.8 + (if y < -0.42 { 0.2f32 } else { 0.05f32 }), leaves[i * 3 + 2], 0.3, 0.3, 0.3))
     }
-    put(mut out, k.add(heart()), .Jam, posed(0.0, 1.83, 0.05, 0.0, 0.5, 0.5, 0.6))
-    put(mut out, l, .Leaf, posed(0.14, 1.7, 0.02, 0.35, 0.34, 0.34, 0.34))
-    put(mut out, l, .Leaf, posed(-0.14, 1.7, 0.02, std.f32.PI - 0.35, 0.34, 0.34, 0.34))
-    face(mut out, k, 0.0, -1.05, kz * 1.6 + 0.005, 0.24, .Open, 0.14)
+    put(mut out, k.add(heart()), .Jam, posed(0.0, 1.92, 0.05, 0.0, 0.76, 0.72, 0.85))
+    put(mut out, l, .Leaf, posed(0.14, 1.71, 0.02, 0.24, 0.46, 0.42, 0.4))
+    put(mut out, l, .Leaf, posed(-0.14, 1.71, 0.02, std.f32.PI - 0.24, 0.46, 0.42, 0.4))
+    face(mut out, k, 0.0, -1.05, kz * 1.635 + 0.005, 0.24, .Open, 0.14)
     out
 }
