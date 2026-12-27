@@ -23,6 +23,9 @@ const ONLY = option('--only');
 const CHROME = process.env.CHROME
 	|| (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
 const CHECK_MS = 4 * 60 * 1000; // a check that takes longer has failed
+const REPLY_MS = 30 * 1000; // so has one whose browser does not answer
+// One browser for every check at once starves the machine, and then they time out.
+const AT_ONCE = Math.max(2, Math.min(6, Math.floor(os.availableParallelism() / 2)));
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, mobile: true };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -55,10 +58,16 @@ async function serve(dir) {
 	return site;
 }
 
+// Browsers still open. An interrupted run must not leave them behind.
+const open = new Set();
+process.on('exit', () => open.forEach((proc) => proc.kill('SIGKILL')));
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
+
 async function openBrowser() {
 	const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dessert-drop-'));
 	const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
 		'--no-default-browser-check', '--hide-scrollbars', '--mute-audio', 'about:blank'], { stdio: 'ignore' });
+	open.add(proc);
 	const portFile = path.join(profile, 'DevToolsActivePort');
 	for (let i = 0; !fs.existsSync(portFile); i++) {
 		assert(i < 100, `${CHROME} did not start`);
@@ -81,6 +90,7 @@ async function openBrowser() {
 			const gone = new Promise((done) => proc.on('exit', done));
 			proc.kill('SIGKILL');
 			await gone;
+			open.delete(proc);
 			fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 		},
 	};
@@ -96,6 +106,7 @@ async function openPage(browser, url) {
 	socket.onmessage = ({ data }) => {
 		const m = JSON.parse(data);
 		if (m.id) {
+			if (!waiting.has(m.id)) return; // too late
 			const { done, fail } = waiting.get(m.id);
 			waiting.delete(m.id);
 			m.error ? fail(new Error(m.error.message)) : done(m.result);
@@ -108,8 +119,13 @@ async function openPage(browser, url) {
 		}
 	};
 	const send = (method, params = {}) => new Promise((done, fail) => {
-		waiting.set(++id, { done, fail });
-		socket.send(JSON.stringify({ id, method, params }));
+		const mine = ++id;
+		const timer = setTimeout(() => {
+			waiting.delete(mine);
+			fail(new Error(`The browser did not answer ${method} ${JSON.stringify(params).slice(0, 200)}`));
+		}, REPLY_MS);
+		waiting.set(mine, { done: (r) => { clearTimeout(timer); done(r); }, fail: (e) => { clearTimeout(timer); fail(e); } });
+		socket.send(JSON.stringify({ id: mine, method, params }));
 	});
 	for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await send(`${domain}.enable`);
 	await send('Emulation.setDeviceMetricsOverride', PHONE);
@@ -561,32 +577,83 @@ const checks = {
 			await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile: width < 1000 });
 			await page.until(`innerWidth === ${width} && devicePixelRatio === ${deviceScaleFactor} && dessertDrop.painter.canvas.width === ${width * deviceScaleFactor}
 				&& dessertDrop.painter.art.scale === dessertDrop.painter.scale`);
-			// How much a dessert turned half round differs from the upright one turned over, per colour channel, of 255.
-			// They are the same picture if the light turned with it.
-			const changes = await page.eval(`(() => {
+			// How much brighter a dessert's upper left half is than its lower right one, of 255. Averaged with
+			// the same dessert half a turn further, so that its own colours cancel out and the light is left.
+			const lights = await page.eval(`(() => {
 				const { painter } = dessertDrop;
 				const view = painter.scale / painter.dpr;
 				const c = painter.canvas.getContext('2d');
 				return Object.entries(${JSON.stringify(sizes)}).map(([tier, [w, h]]) => {
-					const n = 2 * Math.ceil(Math.max(w, h) * painter.scale / 2);
+					const n = 2 * Math.ceil(Math.hypot(w, h) * painter.scale / 2);
 					const mid = n / 2 / painter.scale;
-					const shot = (rot) => {
+					const slope = (rot) => {
 						painter.run(new Float32Array([1, view, 6, 0, 0, 2 * mid, 2 * mid, 0x808080, 1, 2, Number(tier), mid, mid, w, h, rot, 1, 1, 0xffffff, 1, 0]), new Uint8Array());
-						return c.getImageData(0, 0, n, n).data;
+						const px = c.getImageData(0, 0, n, n).data;
+						let sum = 0, seen = 0;
+						for (let i = 0; i < px.length; i += 4) {
+							if (px[i] === 128 && px[i + 1] === 128 && px[i + 2] === 128) continue;
+							seen++;
+							const side = Math.sign(n - 1 - i / 4 % n - Math.floor(i / 4 / n));
+							sum += side * (px[i] + px[i + 1] + px[i + 2]) / 3;
+						}
+						return 2 * sum / seen;
 					};
-					const a = shot(0), b = shot(Math.PI);
-					let sum = 0, seen = 0;
-					for (let i = 0; i < a.length; i += 4) {
-						const j = a.length - 4 - i;
-						if (a[i] !== 128 || a[i + 1] !== 128 || a[i + 2] !== 128) seen++;
-						for (let k = 0; k < 3; k++) sum += Math.abs(a[i + k] - b[j + k]);
-					}
-					return sum / seen / 3;
+					return [0, Math.PI / 4, Math.PI / 2, 3 * Math.PI / 4].map((rot) => (slope(rot) + slope(rot + Math.PI)) / 2);
 				});
 			})()`);
-			changes.forEach((v, tier) => assert(v > 10, `dessert ${tier} at ${width} px, ${deviceScaleFactor}x: its light turns with it (${v.toFixed(1)})`));
+			lights.forEach((turns, tier) => assert(turns.every((v) => v > 5),
+				`dessert ${tier} at ${width} px, ${deviceScaleFactor}x: its light turns with it (${turns.map((v) => v.toFixed(1))})`));
 		}
 		assert.deepEqual(page.errors, []);
+		page.close();
+	},
+
+	async 'frames and greys'(browser, site) {
+		const page = await playing(browser, site, { best: 40, reached: 3, coins: 2, earned: true });
+		await drop(page, 360);
+		await skip(page, 2);
+		await page.tap(...at(356, 1393));
+		await sleep(300);
+		assert((await look(page)).texts.includes('Tap a dessert to pop it'));
+		// the [r, g, b] on screen from one stage point to another on its right
+		const row = async (x0, x1, y) => {
+			const [[left, top], [right]] = [at(x0, y), at(x1, y)];
+			const d = PHONE.deviceScaleFactor;
+			return page.eval(`(() => {
+				const { data } = document.getElementById('canvas').getContext('2d').getImageData(${Math.round(left * d)}, ${Math.round(top * d)}, ${Math.round((right - left) * d)}, 1);
+				return Array.from({ length: data.length / 4 }, (_, i) => [...data.slice(4 * i, 4 * i + 3)]);
+			})()`);
+		};
+		const brass = ([r, g, b]) => r > 170 && g > 120 && r - b > 70;
+		for (const [what, x, y] of [['Score', 447, 68], ['Best', 582, 68], ['the message', 120, 308], ['the hint', 128, 842]]) {
+			const seen = await row(x - 8, x + 8, y);
+			assert(seen.some(brass), `${what} has no brass rim: ${seen.join(' ')}`);
+		}
+		const pill = await row(279, 283, 1393);
+		assert(pill.every(([r, g, b]) => g < 70 && r > b), `the coins have no pill: ${pill.join(' ')}`);
+		// the rings of Pop and Sweep, which 2 coins pay for, and of Upgrade, which they do not
+		const colourful = async (x) => Math.max(...(await row(x - 46, x - 40, 1393)).map((c) => Math.max(...c) - Math.min(...c)));
+		assert(await colourful(356) > 80, 'Pop must be in colour');
+		assert(await colourful(460) > 80, 'Sweep must be in colour');
+		const ring = await row(521, 525, 1391);
+		assert(ring.every((c) => Math.max(...c) - Math.min(...c) < 12), `Upgrade must be grey: ${ring.join(' ')}`);
+		assert.deepEqual(page.errors, []);
+		page.close();
+	},
+
+	async 'old bitmaps go'(browser, site) {
+		const page = await playing(browser, site, { best: 40, reached: 3, coins: 2, earned: true });
+		const [before, after, sum] = await page.eval(`(() => {
+			const { painter, game } = dessertDrop;
+			const [ops, text] = game.read(0).map((a) => a.slice());
+			painter.bitmap('used once', 100, 100, () => {});
+			const before = painter.bitmaps.has('used once');
+			for (let i = 0; i < 400; i++) painter.run(ops, text);
+			const kept = [...painter.bitmaps.values()];
+			return [before, painter.bitmaps.has('used once'), painter.pixels - kept.reduce((n, b) => n + b.width * b.height, 0)];
+		})()`);
+		assert.deepEqual([before, after, sum], [true, false, 0]);
+		assert(await page.eval('dessertDrop.painter.bitmaps.size > 5'), 'what every frame uses must stay');
 		page.close();
 	},
 
@@ -723,10 +790,11 @@ const checks = {
 	},
 };
 
-// Each check has its own server and browser, so they run side by side.
-const results = await Promise.all(Object.entries(checks).filter(([name]) => !ONLY || name === ONLY).map(async ([name, check]) => {
+// Each check has its own server and browser, so they can run side by side.
+async function run(name, check) {
 	const site = await serve(BUILD);
 	const start = Date.now();
+	const took = () => `${((Date.now() - start) / 1000).toFixed(1)} s`;
 	let browser;
 	let timer;
 	try {
@@ -735,21 +803,33 @@ const results = await Promise.all(Object.entries(checks).filter(([name]) => !ONL
 			timer = setTimeout(() => fail(new Error(`Not done after ${CHECK_MS / 1000} s`)), CHECK_MS);
 		});
 		if (await Promise.race([check(browser, site), late])) {
-			return 'not run';
+			return { name, what: 'not run' };
 		}
-		console.log(`ok  ${name}  ${((Date.now() - start) / 1000).toFixed(1)} s`);
-		return 'ok';
+		console.log(`ok  ${name}  ${took()}`);
+		return { name, what: 'ok' };
 	} catch (err) {
-		console.log(`FAILED  ${name}\n${err.stack}`);
-		return 'failed';
+		console.log(`FAILED  ${name}  ${took()}`);
+		return { name, what: 'failed', err };
 	} finally {
 		clearTimeout(timer);
 		site.close();
 		await browser?.close();
 	}
+}
+
+const queue = Object.entries(checks).filter(([name]) => !ONLY || name === ONLY);
+const results = [];
+await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+	while (queue.length) results.push(await run(...queue.shift()));
 }));
-const count = (what) => results.filter((r) => r === what).length;
+const count = (what) => results.filter((r) => r.what === what).length;
+for (const { name, err } of results.filter((r) => r.what === 'failed')) {
+	console.log(`\n---------- FAILED: ${name} ----------\n${err.stack}`);
+}
 console.log(`\n${count('ok')} ok, ${count('failed')} failed, ${count('not run')} not run`);
+if (count('failed')) {
+	console.log(`FAILED: ${results.filter((r) => r.what === 'failed').map((r) => r.name).join(', ')}`);
+}
 if (count('not run')) {
 	console.log(`
 ************************************************************************

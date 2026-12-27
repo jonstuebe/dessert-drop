@@ -223,6 +223,8 @@ function shrink(c, from, sx, sy, sw, sh, dx, dy, dw, dh) {
 	c.drawImage(from, sx, sy, sw, sh, dx, dy, dw, dh);
 }
 
+const KEEP_FRAMES = 300; // 5 s
+
 // Runs draw commands. Pictures, panels and lines of text are kept as bitmaps at device resolution,
 // so a frame is mostly image copies.
 class Painter {
@@ -231,7 +233,8 @@ class Painter {
 		this.ctx = canvas.getContext('2d', { alpha: false });
 		this.art = art;
 		this.scale = 1; // device pixels per game pixel
-		this.bitmaps = new Map();
+		this.bitmaps = new Map(); // the one drawn longest ago first
+		this.frames = 0;
 		this.pixels = 0;
 		this.scenery = null;
 		this.sceneryOps = null;
@@ -284,6 +287,7 @@ class Painter {
 	bitmap(key, w, h, draw) {
 		let b = this.bitmaps.get(key);
 		if (b) {
+			b.drawn = this.frames;
 			this.bitmaps.delete(key);
 			this.bitmaps.set(key, b);
 			return b;
@@ -292,6 +296,7 @@ class Painter {
 		b.width = Math.max(1, Math.ceil(w));
 		b.height = Math.max(1, Math.ceil(h));
 		draw(b.getContext('2d'));
+		b.drawn = this.frames;
 		this.bitmaps.set(key, b);
 		this.pixels += b.width * b.height;
 		const budget = 12 * this.canvas.width * this.canvas.height + 4e6;
@@ -299,10 +304,26 @@ class Painter {
 			if (this.pixels <= budget || k === key) {
 				break;
 			}
-			this.bitmaps.delete(k);
-			this.pixels -= old.width * old.height;
+			this.drop(k, old);
 		}
 		return b;
+	}
+
+	drop(key, b) {
+		this.bitmaps.delete(key);
+		this.pixels -= b.width * b.height;
+		b.width = b.height = 0; // gives the memory back now, not when the browser gets round to it
+	}
+
+	// Drops the bitmaps no frame has used for a while: old scores and messages, mostly.
+	tidy() {
+		this.frames++;
+		for (const [k, b] of this.bitmaps) {
+			if (this.frames - b.drawn <= KEEP_FRAMES) {
+				break;
+			}
+			this.drop(k, b);
+		}
 	}
 
 	// Frame 0 of a picture at one size, in a tint, without its own colours if `grey`.
@@ -417,6 +438,7 @@ class Painter {
 	}
 
 	run(ops, text) {
+		this.tidy();
 		const c = this.ctx;
 		const stack = [];
 		this.m = [1, 0, 0, 1, 0, 0];
