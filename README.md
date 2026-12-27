@@ -14,7 +14,8 @@ The game is written in [Blood](https://github.com/anomalyco/blood) and compiled 
 | `web/host.js` | Runs the draw commands on a canvas, plays sounds, passes input on and stores the save. No rules here. |
 | `web/index.html` | The page: preloader, error screen, install sheet, update banner. |
 | `web/service-worker.js` | Offline play and updates. |
-| `assets/` | Art (SVG), sounds, fonts, app icons. The game names its art in one table, `blood/game/art.blood`. |
+| `assets/` | Art, sounds, fonts, app icons. The game names its art in one table, `blood/game/art.blood`. |
+| `concepts/` | The 3D scenes the art is rendered from, and the approved picture. |
 | `src/worker.js` | The Cloudflare Worker, which only serves `/`. |
 
 The canvas and event commands are listed in `blood/game/canvas.blood` and `blood/game/events.blood`.
@@ -54,15 +55,28 @@ git worktree remove --force ../dessert-drop-godot
 
 ## Assets
 
-Each needs Python 3; all but the first two also need Google Chrome.
+Sounds and collision shapes need Python 3; the shapes also need Google Chrome.
 
 ```sh
-python3 tools/gen_art.py             # assets/art
 python3 tools/make_sfx.py            # assets/sfx
 python3 tools/gen_physics_shapes.py  # collision shapes: run it after changing a dessert
-python3 tools/gen_app_icon.py        # assets/app_icon
-python3 tools/gen_og.py              # link-preview options in export/og; the chosen one is web/public/og.png
 ```
+
+The pictures are rendered in 3D: [concepts/README.md](concepts/README.md) says how. Four small flat ones
+(`fx_puff`, `fx_star`, `rays`, `ui_share`) are SVGs edited by hand.
+
+`assets/art/manifest.json` describes each WebP file. The build stops if a size there differs from
+`blood/game/art.blood`.
+
+- `frames`, `cols`: a dessert's sheet of upright pictures, the light turned a step further in each. The
+  host rotates the picture and fades between the two nearest, so the shine stays at the upper left.
+- `slice`: how wide the rim is that must not stretch.
+
+`web/host.js` keeps each picture only at the size this screen shows it, and the scenery as one picture
+while nothing shakes.
+
+The app icons and `web/public/og.png` still show the earlier art. Their generators were removed with it;
+commit `ddb1eb8` has them.
 
 ## Saves
 
