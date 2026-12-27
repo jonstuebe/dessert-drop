@@ -81,6 +81,8 @@ pub const UI_SHARE: u32 = 32
 
 // Where the scenery's top left corners go on the stage.
 pub const WALL_TOP: f32 = -160.0
+/// How far up the wall's tiles fall on themselves again: 14 rows.
+pub const WALL_REPEAT: f32 = 924.0
 pub const SHELF_TOP: f32 = 200.0
 pub const COUNTER_TOP: f32 = 1200.0
 pub const JAR_X: f32 = 20.0

@@ -218,6 +218,8 @@ class Painter {
 		this.scale = 1; // device pixels per game pixel
 		this.bitmaps = new Map();
 		this.pixels = 0;
+		this.scenery = null;
+		this.sceneryOps = null;
 		this.vignette = makeVignette();
 		// The browser can reset the GPU under us, which wipes every canvas, the stored ones too.
 		canvas.addEventListener('contextrestored', () => {
@@ -252,6 +254,15 @@ class Painter {
 	forget() {
 		this.bitmaps.clear();
 		this.pixels = 0;
+		this.scenery = null;
+	}
+
+	// Keeps what is on the canvas so far, which is the scenery.
+	keepScenery() {
+		this.scenery = document.createElement('canvas');
+		this.scenery.width = this.canvas.width;
+		this.scenery.height = this.canvas.height;
+		this.scenery.getContext('2d', { alpha: false }).drawImage(this.canvas, 0, 0);
 	}
 
 	// The bitmap stored under `key`, made by `draw` if needed. The oldest go when there are too many.
@@ -401,7 +412,11 @@ class Painter {
 			c.globalAlpha = this.alpha;
 		};
 		let i = 0;
+		let sceneryEnd = -1;
 		while (i < ops.length) {
+			if (i === sceneryEnd) {
+				this.keepScenery();
+			}
 			switch (ops[i++]) {
 			case 1: { // view scale
 				const k = ops[i++] * this.dpr;
@@ -516,6 +531,22 @@ class Painter {
 				this.plate(ops[i], ops[i + 1], ops[i + 2], ops[i + 3], ops[i + 4]);
 				i += 5;
 				break;
+			case 15: { // scenery: the next `n` numbers' worth of commands
+				const n = ops[i++];
+				const same = this.sceneryOps && n === this.sceneryOps.length && this.sceneryOps.every((v, j) => v === ops[i + j]);
+				if (!same) {
+					this.sceneryOps = ops.slice(i, i + n);
+					this.scenery = null;
+				} else if (this.scenery) {
+					c.setTransform(1, 0, 0, 1, 0, 0);
+					c.globalAlpha = 1;
+					c.drawImage(this.scenery, 0, 0);
+					i += n;
+				} else {
+					sceneryEnd = i + n; // the second time: worth keeping
+				}
+				break;
+			}
 			default:
 				throw new Error('Unknown draw command ' + ops[i - 1] + ' at ' + (i - 1));
 			}

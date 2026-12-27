@@ -188,12 +188,12 @@ test "text can be read on what it is written on" {
 
 /// Walks a command list as web/host.js does; false if it does not end exactly where it should.
 priv fn well_formed(ops: Vec<f32>) -> bool {
-    let sizes: [u64; 15] = [0, 1, 11, 5, 6, 7, 6, 15, 16, 12, 6, 0, 1, 5, 5]
+    let sizes: [u64; 16] = [0, 1, 11, 5, 6, 7, 6, 15, 16, 12, 6, 0, 1, 5, 5, 1]
     let i: u64 = 0
     let depth: u64 = 0
     while i < ops.len() {
         let op = ops[i].to_u64()
-        if op == 0 || op > 14 { return false }
+        if op == 0 || op > 15 { return false }
         if op == 10 { depth += 1 }
         if op == 11 {
             if depth == 0 { return false }

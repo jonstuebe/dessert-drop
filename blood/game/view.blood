@@ -28,25 +28,29 @@ priv fn plain(font: Font, size: f32, color: Color, align: Align) -> TextStyle { 
 
 priv fn draw_scene(g: Game, mut c: Canvas) {
     let v = g.view
+    let start = c.begin_scenery()
     let wall = art(BG_WALL)
     // the wall stands still when the rest shakes
     let y = v.oy + WALL_TOP
-    c.strip(BG_WALL, v.ox, y, wall.w, wall.h)
-    while y > 0.0 {
-        y -= wall.h
-        c.strip(BG_WALL, v.ox, y, wall.w, wall.h)
+    let first = y
+    while first > 0.0 { first -= WALL_REPEAT }
+    // a very tall window needs more wall above; each copy covers the foot of the one before
+    while first <= y {
+        c.strip(BG_WALL, v.ox, first, wall.w, wall.h)
+        first += WALL_REPEAT
     }
     let shelf = art(SHELF)
     c.strip(SHELF, v.ox, v.oy + SHELF_TOP, shelf.w, shelf.h)
     let shaking = g.shake > 0.0
     let ox = v.ox + if shaking { g.shake_x } else { 0.0 }
     let oy = v.oy + if shaking { g.shake_y } else { 0.0 }
-    c.push(ox, oy, 0.0, 1.0, 1.0, 1.0)
     let counter = art(COUNTER)
     let below = COUNTER_TOP + counter.h - 1.0
-    c.fill(Rect { x: -v.ox - 40.0, y: below, w: v.w + 80.0, h: std.f32.max(v.h - v.oy - below, 0.0) + 40.0 }, green())
-    c.strip(COUNTER, 0.0, COUNTER_TOP, counter.w, counter.h)
-    c.image(JAR_BACK, JAR_X, JAR_Y, 1.0)
+    c.fill(Rect { x: ox - v.ox - 40.0, y: oy + below, w: v.w + 80.0, h: std.f32.max(v.h - v.oy - below, 0.0) + 40.0 }, green())
+    c.strip(COUNTER, ox, oy + COUNTER_TOP, counter.w, counter.h)
+    c.image(JAR_BACK, ox + JAR_X, oy + JAR_Y, 1.0)
+    c.end_scenery(start)
+    c.push(ox, oy, 0.0, 1.0, 1.0, 1.0)
     draw_danger_line(g, mut c)
     if g.preview is .Some(_) && g.can_drop { draw_guide(g, mut c) }
     draw_targets(g, mut c)
@@ -331,7 +335,7 @@ priv fn draw_footer(g: Game, mut c: Canvas) {
     let k = lerp(0.4, 1.0, back_out(progress(g.ui_now, g.hud.next_at, 0.3)))
     c.sprite(Sprite { sx: k, sy: k, ..fitted(g.next.to_u32(), NEXT_X, FOOT_Y, 74.0, 74.0) })
     c.label("Up next", NEXT_X, 1443.0, TextStyle {
-        font: .W600, size: 22.0, color: cream(), align: .Center, outline: 11.0, outline_color: lacquer(), shadow_y: 2.0, shadow: lacquer(), shadow_outline: 11.0,
+        font: .W600, size: 22.0, color: cream(), align: .Center, outline: 8.0, outline_color: lacquer(), shadow_y: 2.0, shadow: lacquer(), shadow_outline: 8.0,
     })
 
     let coins = coins_rect()

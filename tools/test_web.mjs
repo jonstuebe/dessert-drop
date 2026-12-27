@@ -160,7 +160,7 @@ async function openPage(browser, url) {
 const LOOK = `(() => {
 	const { game } = window.dessertDrop;
 	const [ops, bytes] = game.read(0);
-	const size = [0, 1, 11, 5, 6, 7, 6, 15, 16, 12, 6, 0, 1, 5, 5];
+	const size = [0, 1, 11, 5, 6, 7, 6, 15, 16, 12, 6, 0, 1, 5, 5, 1];
 	const texts = [], desserts = [];
 	let inJar = false;
 	for (let i = 0; i < ops.length; i += 1 + size[ops[i]]) {

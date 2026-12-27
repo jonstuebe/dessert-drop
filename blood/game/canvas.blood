@@ -18,6 +18,7 @@ pub const OP_POP: f32 = 11.0
 pub const OP_VIGNETTE: f32 = 12.0
 pub const OP_STRIP: f32 = 13.0
 pub const OP_PLATE: f32 = 14.0
+pub const OP_STILL: f32 = 15.0
 
 pub fn Canvas.new() -> Canvas { Canvas { ops: [], text: std.bytes.Bytes.new() } }
 
@@ -37,6 +38,16 @@ priv fn put4(mut c: Canvas, a: f32, b: f32, d: f32, e: f32) {
     c.ops.push(d)
     c.ops.push(e)
 }
+
+/// Starts the scenery: the first things drawn, covering the whole window. The host keeps a picture
+/// of it for as long as its commands stay the same. Returns what `end_scenery` needs.
+pub fn Canvas.begin_scenery(mut c: Canvas) -> u64 {
+    c.ops.push(OP_STILL)
+    c.ops.push(0.0)
+    c.ops.len()
+}
+
+pub fn Canvas.end_scenery(mut c: Canvas, start: u64) { c.ops[start - 1] = (c.ops.len() - start).to_f32() }
 
 /// Sizes that follow are in game units; the host multiplies them by `scale` CSS pixels.
 pub fn Canvas.view_scale(mut c: Canvas, scale: f32) {
