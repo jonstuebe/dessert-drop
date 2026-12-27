@@ -223,7 +223,7 @@ function shrink(c, from, sx, sy, sw, sh, dx, dy, dw, dh) {
 	c.drawImage(from, sx, sy, sw, sh, dx, dy, dw, dh);
 }
 
-const KEEP_FRAMES = 300; // 5 s
+const KEEP_FRAMES = 300; // 5 s at 60 frames a second, less on a faster screen
 
 // Runs draw commands. Pictures, panels and lines of text are kept as bitmaps at device resolution,
 // so a frame is mostly image copies.

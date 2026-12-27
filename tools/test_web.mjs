@@ -641,19 +641,57 @@ const checks = {
 		page.close();
 	},
 
+	async 'large on the card'(browser, site) {
+		const page = await playing(browser, site, { best: 40, reached: 3, coins: 2, earned: true });
+		// How far each dessert the game-over card shows larger than the jar is from its file at that size,
+		// per colour channel, of 255: enlarged from the jar's copy it is blurred.
+		const off = await page.eval(`(async () => {
+			const { painter } = dessertDrop;
+			const { scale } = painter;
+			const c = painter.canvas.getContext('2d');
+			const larger = painter.art.items.filter((item) => item.frames > 1 && item.most > item.turning);
+			return Promise.all(larger.map(async (item) => {
+				const file = await createImageBitmap(item.blob);
+				const w = Math.round(item.most * scale), h = Math.round(w * item.h / item.w);
+				const own = new OffscreenCanvas(w, h).getContext('2d');
+				own.fillStyle = '#808080';
+				own.fillRect(0, 0, w, h);
+				own.imageSmoothingQuality = 'high';
+				own.drawImage(file, 0, 0, file.width / item.cols, file.height / Math.ceil(item.frames / item.cols), 0, 0, w, h);
+				const a = own.getImageData(0, 0, w, h).data;
+				const [gw, gh] = [w / scale, h / scale];
+				painter.run(new Float32Array([1, scale / painter.dpr, 6, 0, 0, gw + 9, gh + 9, 0x808080, 1,
+					2, painter.art.items.indexOf(item), gw / 2, gh / 2, gw, gh, 0, 1, 1, 0xffffff, 1, 0]), new Uint8Array());
+				const b = c.getImageData(0, 0, w, h).data;
+				return [item.file, a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / (3 * w * h)];
+			}));
+		})()`);
+		assert(off.length >= 3, `only ${off.length} desserts are larger on the card`);
+		for (const [file, v] of off) assert(v < 0.5, `${file} is not drawn from a picture of its size (${v.toFixed(2)})`);
+		page.close();
+	},
+
 	async 'old bitmaps go'(browser, site) {
 		const page = await playing(browser, site, { best: 40, reached: 3, coins: 2, earned: true });
-		const [before, after, sum] = await page.eval(`(() => {
+		const r = await page.eval(`(() => {
 			const { painter, game } = dessertDrop;
 			const [ops, text] = game.read(0).map((a) => a.slice());
+			const run = (n) => { for (let i = 0; i < n; i++) painter.run(ops, text); };
+			run(3); // the scenery is a picture of its own from the second frame on
+			const inUse = [...painter.bitmaps].filter(([, b]) => b.drawn === painter.frames);
 			painter.bitmap('used once', 100, 100, () => {});
-			const before = painter.bitmaps.has('used once');
-			for (let i = 0; i < 400; i++) painter.run(ops, text);
-			const kept = [...painter.bitmaps.values()];
-			return [before, painter.bitmaps.has('used once'), painter.pixels - kept.reduce((n, b) => n + b.width * b.height, 0)];
+			run(100);
+			const soon = painter.bitmaps.has('used once');
+			run(300);
+			const left = [...painter.bitmaps.values()];
+			return {
+				soon, later: painter.bitmaps.has('used once'), inUse: inUse.length,
+				rebuilt: inUse.filter(([key, b]) => painter.bitmaps.get(key) !== b).map(([key]) => key),
+				miscounted: painter.pixels - left.reduce((n, b) => n + b.width * b.height, 0),
+			};
 		})()`);
-		assert.deepEqual([before, after, sum], [true, false, 0]);
-		assert(await page.eval('dessertDrop.painter.bitmaps.size > 5'), 'what every frame uses must stay');
+		assert(r.inUse > 5, `a frame uses ${r.inUse} bitmaps`);
+		assert.deepEqual(r, { soon: true, later: false, inUse: r.inUse, rebuilt: [], miscounted: 0 });
 		page.close();
 	},
 

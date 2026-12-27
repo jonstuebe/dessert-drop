@@ -176,6 +176,9 @@ priv fn contrast(a: Color, b: Color) -> f32 {
     std.f32.max(x, y) / std.f32.min(x, y)
 }
 
+/// How many arguments each opcode has.
+const OP_ARGS: [u64; 16] = [0, 1, 11, 5, 6, 7, 6, 15, 16, 12, 6, 0, 1, 5, 5, 1]
+
 /// Something text is written on, in window game px.
 @derive(Copy)
 priv struct Back { r: Rect, col: Color }
@@ -200,7 +203,6 @@ priv fn tinted(c: Color, tint: Color, grey: bool) -> Color {
 /// The labels in a frame that are under 4.5 to 1 against what the same frame drew beneath them, or
 /// against their outline if they have one. Adds how many labels there were to `seen`.
 priv fn hard_to_read(c: Canvas, mut seen: Vec<str>) -> Vec<str> {
-    let sizes: [u64; 16] = [0, 1, 11, 5, 6, 7, 6, 15, 16, 12, 6, 0, 1, 5, 5, 1]
     let words = std.text.from_utf8_lossy(c.text.view_of())
     let bad: Vec<str> = []
     let backs: Vec<Back> = []
@@ -245,7 +247,7 @@ priv fn hard_to_read(c: Canvas, mut seen: Vec<str>) -> Vec<str> {
                 .None => bad.push("$s: on nothing"),
             }
         }
-        i += 1 + sizes[op.to_u64()]
+        i += 1 + OP_ARGS[op.to_u64()]
     }
     bad
 }
@@ -329,9 +331,30 @@ test "a long coin count gets smaller, a short one does not" {
     }
 }
 
+/// The size a frame draws the label `s` at, 0 if it does not.
+priv fn drawn_size(c: Canvas, s: str) -> f32 {
+    let words = std.text.from_utf8_lossy(c.text.view_of())
+    let i: u64 = 0
+    while i < c.ops.len() {
+        if c.ops[i] == OP_TEXT {
+            let from = c.ops[i + 15].to_u64()
+            if words[from..from + c.ops[i + 16].to_u64()] == s { return c.ops[i + 2] }
+        }
+        i += 1 + OP_ARGS[c.ops[i].to_u64()]
+    }
+    0.0
+}
+
+test "the coin pill draws a long count at the size that fits" {
+    for coins in [12u64, 9999, 123456] {
+        let g = Game.new(7, .Some(Save { coins }))
+        g.draw()
+        assert drawn_size(g.canvas, "$coins") == coin_text_size(g.metrics, "$coins")
+    }
+}
+
 /// Walks a command list as web/host.js does; false if it does not end exactly where it should.
 priv fn well_formed(ops: Vec<f32>) -> bool {
-    let sizes: [u64; 16] = [0, 1, 11, 5, 6, 7, 6, 15, 16, 12, 6, 0, 1, 5, 5, 1]
     let i: u64 = 0
     let depth: u64 = 0
     while i < ops.len() {
@@ -342,7 +365,7 @@ priv fn well_formed(ops: Vec<f32>) -> bool {
             if depth == 0 { return false }
             depth -= 1
         }
-        i += 1 + sizes[op]
+        i += 1 + OP_ARGS[op]
     }
     i == ops.len() && depth == 0
 }
