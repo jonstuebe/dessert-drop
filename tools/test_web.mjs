@@ -38,6 +38,8 @@ async function serve(dir) {
 		const type = { 'content-type': TYPES[path.extname(file).slice(1)] || 'application/octet-stream', 'cache-control': 'no-cache' };
 		if (!site.up) {
 			req.socket.destroy();
+		} else if (name === '/favicon.ico') {
+			res.writeHead(204).end(); // Chrome wants one for og.png, where checks start; the game has its own icons
 		} else if (fs.existsSync(file)) {
 			res.writeHead(200, type).end(fs.readFileSync(file));
 		} else if (fs.existsSync(`${file}.gz`)) {
@@ -167,7 +169,7 @@ const LOOK = `(() => {
 		if (ops[i] === 8) texts.push(new TextDecoder().decode(bytes.slice(ops[i + 15], ops[i + 15] + ops[i + 16])));
 		if (ops[i] === 2 && ops[i + 1] === 13) inJar = true;
 		else if (ops[i] === 2 && ops[i + 1] === 14) inJar = false;
-		else if (ops[i] === 2 && inJar && ops[i + 1] < 9) desserts.push({ tier: ops[i + 1], x: ops[i + 2], y: ops[i + 3] });
+		else if (ops[i] === 2 && inJar && ops[i + 1] < 9) desserts.push({ tier: ops[i + 1], x: ops[i + 2], y: ops[i + 3], w: ops[i + 4], h: ops[i + 5] });
 	}
 	return { texts, desserts, score: Number(texts[texts.indexOf('Score') + 1]), best: Number(texts[texts.indexOf('Best') + 1]),
 		coins: Number(texts[texts.indexOf('Up next') + 1]) };
@@ -207,7 +209,6 @@ async function playing(browser, site, save) {
 	const page = await openPage(browser, `${site.url}og.png`);
 	await sleep(200);
 	await page.eval(`localStorage.clear(); localStorage.setItem('dd-save', ${JSON.stringify(encode(save))})`);
-	page.errors.length = 0; // og.png asks for a favicon; the game does not
 	await page.go(`${site.url}index.html`);
 	await page.until('window.dessertDrop');
 	await ready(page);
@@ -355,7 +356,6 @@ const checks = {
 				tx.oncomplete = () => { open.result.close(); done(); };
 			};
 		})`);
-		page.errors.length = 0;
 		await page.go(`${site.url}index.html`);
 		await page.until('window.dessertDrop');
 		await ready(page);
@@ -408,7 +408,6 @@ const checks = {
 		const page = await openPage(browser, `${site.url}og.png`);
 		await sleep(200);
 		await page.eval(`localStorage.clear(); new Promise((done) => { indexedDB.deleteDatabase('/userfs').onsuccess = done; })`);
-		page.errors.length = 0;
 		// the loading bar only ever moves forward
 		const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.bar = [];
 			new MutationObserver(() => { const p = document.getElementById('status-pct'); p && window.bar.push(parseInt(p.textContent, 10)); })
@@ -504,6 +503,90 @@ const checks = {
 		})()`);
 		assert(difference < 5, `the picture changed by ${difference}`);
 		assert(await page.eval(`dessertDrop.painter.vignette.getContext('2d').getImageData(0, 0, 1, 1).data[3] > 0`), 'the red glow must be redrawn too');
+		page.close();
+	},
+
+	async 'turned while loading'(browser, site) {
+		const page = await openPage(browser, `${site.url}og.png`);
+		// the first picture to be decoded waits for us
+		const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+			const { createImageBitmap } = window;
+			const gate = new Promise((open) => { window.openGate = open; });
+			window.createImageBitmap = async (...args) => { window.decoding = true; await gate; return createImageBitmap(...args); };
+		})()` });
+		await page.go(`${site.url}index.html`);
+		await page.until('window.decoding');
+		await page.eval(`window.turned = 0; addEventListener('resize', () => { window.turned++; })`);
+		await page.send('Emulation.setDeviceMetricsOverride', { ...PHONE, width: PHONE.height, height: PHONE.width });
+		await page.until('window.turned');
+		await page.eval('window.openGate()');
+		await ready(page);
+		await sleep(200);
+		await page.shot('turned-while-loading');
+		assert.deepEqual(await page.eval(`(() => {
+			const { width, height } = document.getElementById('canvas');
+			const { art, scale } = dessertDrop.painter;
+			return [width, height, art.scale === scale];
+		})()`), [PHONE.height * 2, PHONE.width * 2, true]);
+		await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+		assert.deepEqual(page.errors, []);
+		page.close();
+	},
+
+	async 'light stays put'(browser, site) {
+		const page = await playing(browser, site, { best: 40, reached: 8, coins: 99, earned: true });
+		// each kind of dessert as the game draws it in the jar: one, upgraded all the way
+		await drop(page, 360);
+		await skip(page, 2);
+		const sizes = {};
+		const note = async () => {
+			for (const d of (await look(page)).desserts) sizes[d.tier] = [d.w, d.h];
+		};
+		await note();
+		for (let i = 0; i < 8 && !sizes[8]; i++) {
+			const [d] = (await look(page)).desserts;
+			await page.tap(...at(564, 1393));
+			await page.tap(...at(d.x, d.y));
+			await skip(page, 2);
+			await note();
+		}
+		for (let i = 0; i < 40 && Object.keys(sizes).length < 9; i++) { // those smaller than the first
+			await drop(page, 90 + (i * 137) % 540);
+			await note();
+		}
+		assert.equal(Object.keys(sizes).length, 9, `saw ${Object.keys(sizes)}`);
+
+		const screens = [[375, 667, 2], [390, 844, 3], [402, 874, 3], [1440, 900, 1], [1440, 900, 2]];
+		for (const [width, height, deviceScaleFactor] of screens) {
+			await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile: width < 1000 });
+			await page.until(`innerWidth === ${width} && devicePixelRatio === ${deviceScaleFactor} && dessertDrop.painter.canvas.width === ${width * deviceScaleFactor}
+				&& dessertDrop.painter.art.scale === dessertDrop.painter.scale`);
+			// How much a dessert turned half round differs from the upright one turned over, per colour channel, of 255.
+			// They are the same picture if the light turned with it.
+			const changes = await page.eval(`(() => {
+				const { painter } = dessertDrop;
+				const view = painter.scale / painter.dpr;
+				const c = painter.canvas.getContext('2d');
+				return Object.entries(${JSON.stringify(sizes)}).map(([tier, [w, h]]) => {
+					const n = 2 * Math.ceil(Math.max(w, h) * painter.scale / 2);
+					const mid = n / 2 / painter.scale;
+					const shot = (rot) => {
+						painter.run(new Float32Array([1, view, 6, 0, 0, 2 * mid, 2 * mid, 0x808080, 1, 2, Number(tier), mid, mid, w, h, rot, 1, 1, 0xffffff, 1, 0]), new Uint8Array());
+						return c.getImageData(0, 0, n, n).data;
+					};
+					const a = shot(0), b = shot(Math.PI);
+					let sum = 0, seen = 0;
+					for (let i = 0; i < a.length; i += 4) {
+						const j = a.length - 4 - i;
+						if (a[i] !== 128 || a[i + 1] !== 128 || a[i + 2] !== 128) seen++;
+						for (let k = 0; k < 3; k++) sum += Math.abs(a[i + k] - b[j + k]);
+					}
+					return sum / seen / 3;
+				});
+			})()`);
+			changes.forEach((v, tier) => assert(v > 10, `dessert ${tier} at ${width} px, ${deviceScaleFactor}x: its light turns with it (${v.toFixed(1)})`));
+		}
+		assert.deepEqual(page.errors, []);
 		page.close();
 	},
 

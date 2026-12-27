@@ -1,8 +1,9 @@
 namespace game
 
 /// One picture: a file in assets/art, without its extension, and the size of the box it is drawn in, in its own units.
-/// `most` is the widest the game shows it, in game pixels: web/host.js keeps it at that size.
-pub struct Art { pub file: str, pub w: f32, pub h: f32, pub most: f32 }
+/// `most` is the widest the game shows it, in game pixels, and `turning` how wide it is where it can turn, 0 if it
+/// does not: web/host.js keeps it at those sizes, and all its lit frames only at the second.
+pub struct Art { pub file: str, pub w: f32, pub h: f32, pub most: f32, pub turning: f32 }
 
 /// Every picture the game draws. This is the only place that names art files. Which of them are
 /// sheets of lit frames, and how those are laid out, is in assets/art/manifest.json; the ones it
@@ -24,13 +25,13 @@ pub fn art(id: u32) -> Art {
         12 => plain_art("shelf", 720.0, 300.0),
         13 => plain_art("jar_back", 680.0, 950.0),
         14 => plain_art("jar_front", 680.0, 950.0),
-        15 => Art { file: "plate", w: 120.0, h: 120.0, most: 256.0 },
+        15 => Art { file: "plate", w: 120.0, h: 120.0, most: 256.0, turning: 0.0 },
         16 => plain_art("coin", 48.0, 48.0),
         17 => plain_art("perk_pop", 104.0, 104.0),
         18 => plain_art("perk_sweep", 104.0, 104.0),
         19 => plain_art("perk_upgrade", 104.0, 104.0),
         20 => plain_art("icing", 540.0, 150.0),
-        21 => Art { file: "rays", w: 200.0, h: 200.0, most: 330.0 },
+        21 => Art { file: "rays", w: 200.0, h: 200.0, most: 330.0, turning: 0.0 },
         22 => plain_art("fx_puff", 64.0, 64.0),
         23 => plain_art("fx_sprinkle", 28.0, 32.0),
         24 => plain_art("fx_star", 40.0, 40.0),
@@ -45,12 +46,12 @@ pub fn art(id: u32) -> Art {
     }
 }
 
-priv fn plain_art(file: str, w: f32, h: f32) -> Art { Art { file: file.clone(), w, h, most: w } }
+priv fn plain_art(file: str, w: f32, h: f32) -> Art { Art { file: file.clone(), w, h, most: w, turning: 0.0 } }
 
 /// Drawn at jar size, and up to 150 px a side on the game-over card.
 priv fn dessert(name: str, w: f32, h: f32, tier: u64) -> Art {
     let jar = w * physics.tier_radius(tier) / ART_R
-    Art { file: name.clone(), w, h, most: std.f32.max(jar, std.f32.min(150.0, 150.0 * w / h)) }
+    Art { file: name.clone(), w, h, most: std.f32.max(jar, std.f32.min(150.0, 150.0 * w / h)), turning: jar }
 }
 
 pub const ART_COUNT: u32 = 33

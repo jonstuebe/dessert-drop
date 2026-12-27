@@ -99,7 +99,7 @@ function readGodotSave() {
 // A picture is one file, or a sheet of `frames` cells: the same dessert, upright, lit as if it had
 // been turned by k / frames of a circle, so that its shine stays put while it tumbles.
 class Art {
-	// `list` has { name, w, h, most } per picture, `most` being the widest the game draws it;
+	// `list` has { name, w, h, most, turning } per picture, as the game's Art has them;
 	// `looks` has an entry of assets/art/manifest.json for each that is not a plain SVG.
 	constructor(list, looks) {
 		this.items = list.map(({ name, ...item }) => ({ file: name + '.svg', frames: 1, cols: 1, ...looks[name], ...item, copy: null }));
@@ -156,7 +156,9 @@ async function decoded(blob) {
 	return img;
 }
 
-// A canvas of `item`'s frames in a row of columns, each cell `w` by `h` device pixels.
+// A canvas of `item`'s frames in a row of columns, each cell `w` by `h` device pixels. A sheet's are
+// as large as the game turns them; if it shows the picture larger than that, but only upright, frame 0
+// is there at that size too, as `upright`.
 async function copyOf(item, scale) {
 	const image = await decoded(item.blob);
 	const { frames, cols } = item;
@@ -164,10 +166,12 @@ async function copyOf(item, scale) {
 	const vector = image instanceof Image;
 	const sw = vector ? 0 : image.width / cols;
 	const sh = vector ? 0 : image.height / rows;
-	const wide = item.most * scale;
-	// never larger than the file, which would only cost memory
-	let w = Math.max(1, Math.round(vector ? wide : Math.min(wide, sw)));
-	const h = Math.max(1, Math.round(w * item.h / item.w));
+	const cell = (wide) => {
+		// never larger than the file, which would only cost memory
+		const w = Math.max(1, Math.round(vector ? wide : Math.min(wide, sw)));
+		return [w, Math.max(1, Math.round(w * item.h / item.w))];
+	};
+	const [w, h] = cell((frames > 1 ? item.turning : item.most) * scale);
 	const b = document.createElement('canvas');
 	b.width = w * cols;
 	b.height = h * rows;
@@ -180,9 +184,20 @@ async function copyOf(item, scale) {
 			const x = k % cols, y = Math.floor(k / cols);
 			shrink(c, image, x * sw, y * sh, sw, sh, x * w, y * h, w, h);
 		}
-		image.close && image.close();
 	}
-	return { canvas: b, w, h };
+	const copy = { canvas: b, w, h, upright: null };
+	if (frames > 1 && item.most > item.turning) {
+		const [uw, uh] = cell(item.most * scale);
+		const u = document.createElement('canvas');
+		u.width = uw;
+		u.height = uh;
+		const uc = u.getContext('2d');
+		uc.imageSmoothingQuality = 'high';
+		shrink(uc, image, 0, 0, sw, sh, 0, 0, uw, uh);
+		copy.upright = { canvas: u, w: uw, h: uh };
+	}
+	image.close && image.close();
+	return copy;
 }
 
 const spare = [];
@@ -292,12 +307,13 @@ class Painter {
 
 	// Frame 0 of a picture at one size, in a tint, without its own colours if `grey`.
 	picture(id, w, h, rgb, grey) {
-		const { copy } = this.art.items[id];
+		const { copy: kept, frames } = this.art.items[id];
+		const copy = kept.upright || kept;
 		// never larger than the copy: that would add bytes and no detail
 		const larger = w * this.scale > copy.w;
 		const pw = larger ? copy.w : Math.max(1, Math.round(w * this.scale));
 		const ph = larger ? copy.h : Math.max(1, Math.round(h * this.scale));
-		if (rgb === 0xffffff && !grey && this.art.items[id].frames === 1 && copy.w === pw && copy.h === ph) {
+		if (rgb === 0xffffff && !grey && (frames === 1 || kept.upright) && copy.w === pw && copy.h === ph) {
 			return copy.canvas;
 		}
 		return this.bitmap('p' + id + ' ' + pw + ' ' + ph + ' ' + rgb + (grey ? ' g' : ''), pw, ph, (c) => {
@@ -448,7 +464,7 @@ class Painter {
 				if (blend) {
 					c.globalCompositeOperation = blend;
 				}
-				if (item.frames > 1 && rgb === 0xffffff && how !== 2 && w * this.scale > 0.75 * item.copy.w) {
+				if (item.frames > 1 && rgb === 0xffffff && how !== 2 && Math.abs(w - item.turning) < 0.5) {
 					this.lit(item, rot, this.alpha * a);
 				} else {
 					c.drawImage(this.picture(id, w, h, rgb, how === 2), -0.5, -0.5, 1, 1);
@@ -853,8 +869,8 @@ function assetList(x) {
 	x.blood_free(p, n, 16);
 	return {
 		art: lines.filter((l) => l.startsWith('art/')).map((l) => {
-			const [path, w, h, most] = l.split(' ');
-			return { name: path.slice(4), w: Number(w), h: Number(h), most: Number(most) };
+			const [path, w, h, most, turning] = l.split(' ');
+			return { name: path.slice(4), w: Number(w), h: Number(h), most: Number(most), turning: Number(turning) };
 		}),
 		sfx: lines.filter((l) => l.startsWith('sfx/')),
 	};
@@ -1041,23 +1057,30 @@ export async function start(canvas, progress, failed) {
 	}
 
 	// ---- size ----
+	let width = 0;
+	let height = 0;
 	let ratio = 0;
 	function fit() {
-		const w = window.innerWidth;
-		const h = window.innerHeight;
+		width = window.innerWidth;
+		height = window.innerHeight;
 		ratio = window.devicePixelRatio || 1;
-		painter.resize(w, h, Math.min(ratio, 3));
-		x.game_resize(game.h, w, h);
+		painter.resize(width, height, Math.min(ratio, 3));
+		x.game_resize(game.h, width, height);
 	}
-	guard(fit);
-	// the first copies are made behind the preloader
-	let scale = 0;
-	guard(() => {
-		x.game_frame(game.h, 0);
-		scale = game.read(0)[0][1];
-	});
+	const resized = () => window.innerWidth !== width || window.innerHeight !== height || (window.devicePixelRatio || 1) !== ratio;
+	// the first copies are made behind the preloader, again if the window changes meanwhile
+	while (!stopped && resized()) {
+		let scale = 0;
+		guard(() => {
+			fit();
+			x.game_frame(game.h, 0);
+			scale = game.read(0)[0][1];
+		});
+		if (!stopped) {
+			await painter.prepare(scale);
+		}
+	}
 	if (!stopped) {
-		await painter.prepare(scale);
 		step();
 	}
 
