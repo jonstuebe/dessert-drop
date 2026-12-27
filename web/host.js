@@ -293,8 +293,10 @@ class Painter {
 	// Frame 0 of a picture at one size, in a tint, without its own colours if `grey`.
 	picture(id, w, h, rgb, grey) {
 		const { copy } = this.art.items[id];
-		const pw = Math.max(1, Math.round(w * this.scale));
-		const ph = Math.max(1, Math.round(h * this.scale));
+		// never larger than the copy: that would add bytes and no detail
+		const larger = w * this.scale > copy.w;
+		const pw = larger ? copy.w : Math.max(1, Math.round(w * this.scale));
+		const ph = larger ? copy.h : Math.max(1, Math.round(h * this.scale));
 		if (rgb === 0xffffff && !grey && this.art.items[id].frames === 1 && copy.w === pw && copy.h === ph) {
 			return copy.canvas;
 		}
@@ -685,11 +687,11 @@ function css(rgb, a) {
 // Polished brass from the top of a card `h` tall to its bottom.
 function brass(c, h) {
 	const g = c.createLinearGradient(0, 0, h * 0.25, h);
-	g.addColorStop(0, '#D9BD78');
-	g.addColorStop(0.3, '#A88743');
-	g.addColorStop(0.55, '#C6A65A');
-	g.addColorStop(0.8, '#8E6E30');
-	g.addColorStop(1, '#B4934C');
+	g.addColorStop(0, '#E6C684');
+	g.addColorStop(0.3, '#D0A75E');
+	g.addColorStop(0.55, '#DFB66C');
+	g.addColorStop(0.8, '#A98440');
+	g.addColorStop(1, '#CBA358');
 	return g;
 }
 

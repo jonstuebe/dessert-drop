@@ -335,7 +335,7 @@ priv fn draw_footer(g: Game, mut c: Canvas) {
     let k = lerp(0.4, 1.0, back_out(progress(g.ui_now, g.hud.next_at, 0.3)))
     c.sprite(Sprite { sx: k, sy: k, ..fitted(g.next.to_u32(), NEXT_X, FOOT_Y, 74.0, 74.0) })
     c.label("Up next", NEXT_X, 1443.0, TextStyle {
-        font: .W600, size: 22.0, color: cream(), align: .Center, outline: 8.0, outline_color: lacquer(), shadow_y: 2.0, shadow: lacquer(), shadow_outline: 8.0,
+        font: .W600, size: 22.0, color: cream(), align: .Center, outline: 6.0, outline_color: green().darkened(0.6), shadow_y: 2.0, shadow: green().darkened(0.6), shadow_outline: 6.0,
     })
 
     let coins = coins_rect()
