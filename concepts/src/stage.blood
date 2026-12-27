@@ -20,7 +20,7 @@ pub fn seat(mut out: Vec<Part>, body: [Part], x: f32, y: f32, z: f32, turn: f32,
 }
 
 /// A flat piece given in scene units around a stage pixel.
-priv fn tag(mut out: Vec<Part>, mut k: Kitchen, cuts: [Cut], role: Role, x: f32, y: f32, z: f32, depth: f32, bevel: f32) {
+pub fn tag(mut out: Vec<Part>, mut k: Kitchen, cuts: [Cut], role: Role, x: f32, y: f32, z: f32, depth: f32, bevel: f32) {
     let id = k.add_thin(slab_of(cuts, depth, bevel))
     out.push(Part { mesh: id, role, xf: place(x, y, z, 0.0, 1.0) })
 }

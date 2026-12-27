@@ -68,7 +68,12 @@ pub fn main() -> u8 {
             let look = params.float(bloodshot.FloatParam {
                 name: "look", domain: .Look, initial: 1.0, min: 1.0, max: 4.0, help: "1 patisserie, 2 clay, 3 paper, 4 midnight"
             })?
+            let asset = params.float(bloodshot.FloatParam {
+                name: "asset", domain: .Look, initial: 0.0, min: 0.0, max: 27.0, help: "0 for a look, else one game picture (see art.blood)"
+            })?
+            let turns = params.float(bloodshot.FloatParam { name: "turns", domain: .Look, initial: 8.0, min: 1.0, max: 24.0, help: "light angles per dessert" })?
             match params.finish()? {
+                .Some(opts) if asset > 0.5 => bloodshot.run_scene_cli(art_film((asset + 0.5).to_u64(), (turns + 0.5).to_u64())?, opts)
                 .Some(opts) => bloodshot.run_scene_cli(film((look + 0.5).to_u64())?, opts)
                 .None => 0u8
             }
