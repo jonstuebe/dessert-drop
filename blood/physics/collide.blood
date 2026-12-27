@@ -1,0 +1,251 @@
+// Narrow phase: separating-axis tests and contact points for circles, axis-aligned boxes and
+// convex hulls. A port of Godot 4.7's godot_collision_solver_2d_sat.cpp (MIT licence) without
+// its margins and shape casts, which the game never reached.
+//
+// Positions are relative to body A's origin, so precision doesn't depend on where the jar is.
+namespace physics
+
+priv const FLAT: f32 = 0.99998
+priv const TINY: f32 = 0.00001
+
+/// A hull corner and the outward normal of the edge that starts there.
+@derive(Copy)
+priv struct Corner { x: f32, y: f32, nx: f32, ny: f32 }
+
+/// Kinds in Godot's order: the solver always runs with the lower kind first.
+priv const CIRCLE: u64 = 0
+priv const BOX: u64 = 1
+priv const HULL: u64 = 2
+
+/// One convex piece, placed. Hull corners live in a shared table, already rotated.
+@derive(Copy)
+priv struct Piece {
+    kind: u64
+    x: f32
+    y: f32
+    /// Circle radius, or a box's half width.
+    rx: f32
+    ry: f32 = 0.0
+    first: u64 = 0
+    end: u64 = 0
+}
+
+/// Up to two contact points: `a` on piece A, `b` on piece B.
+@derive(Copy)
+priv struct Hit { ax: f32, ay: f32, bx: f32, by: f32 }
+
+@derive(Copy)
+priv struct Hits {
+    collided: bool = false
+    count: u64 = 0
+    first: Hit = Hit { ax: 0.0, ay: 0.0, bx: 0.0, by: 0.0 }
+    second: Hit = Hit { ax: 0.0, ay: 0.0, bx: 0.0, by: 0.0 }
+    /// The axis that kept them apart, to try first next step. Zero when they touch.
+    sep_x: f32 = 0.0
+    sep_y: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct Span { lo: f32, hi: f32 }
+
+@derive(Copy)
+priv struct Support { count: u64, x0: f32, y0: f32, x1: f32 = 0.0, y1: f32 = 0.0 }
+
+@derive(Copy)
+priv struct Axis { depth: f32, x: f32, y: f32, sep_x: f32, sep_y: f32 }
+
+priv fn project(corners: [Corner], p: Piece, nx: f32, ny: f32) -> Span {
+    let at = nx * p.x + ny * p.y
+    if p.kind == HULL {
+        let lo: f32 = 1.0e10
+        let hi: f32 = -1.0e10
+        for c in corners[p.first..p.end] {
+            let d = nx * c.x + ny * c.y
+            lo = if d < lo { d } else { lo }
+            hi = if d > hi { d } else { hi }
+        }
+        return Span { lo: lo + at, hi: hi + at }
+    }
+    let r = if p.kind == CIRCLE { p.rx } else { nx.abs() * p.rx + ny.abs() * p.ry }
+    Span { lo: at - r, hi: at + r }
+}
+
+/// Keeps the axis of least overlap in `best`. False when the axis separates the pieces.
+priv fn overlaps(corners: [Corner], s: Piece, t: Piece, mut best: Axis, ax: f32, ay: f32) -> bool {
+    let nx = ax
+    let ny = ay
+    if nx.abs() < TINY && ny.abs() < TINY {
+        nx = 0.0
+        ny = 1.0
+    }
+    let a = project(corners, s, nx, ny)
+    let b = project(corners, t, nx, ny)
+    let half = (a.hi - a.lo) * 0.5
+    let mid = (a.lo + a.hi) * 0.5
+    let below = b.lo - half - mid
+    let above = b.hi + half - mid
+    if below > 0.0 || above < 0.0 {
+        best.sep_x = nx
+        best.sep_y = ny
+        return false
+    }
+    if above < -below {
+        if above < best.depth {
+            best.depth = above
+            best.x = nx
+            best.y = ny
+        }
+    } else if -below < best.depth {
+        best.depth = -below
+        best.x = -nx
+        best.y = -ny
+    }
+    true
+}
+
+/// Tests the axis from (`bx`, `by`) towards (`ax`, `ay`).
+priv fn overlaps_between(corners: [Corner], s: Piece, t: Piece, mut best: Axis, ax: f32, ay: f32, bx: f32, by: f32) -> bool {
+    let dx = ax - bx
+    let dy = ay - by
+    let len = (dx * dx + dy * dy).sqrt()
+    if len == 0.0 { return overlaps(corners, s, t, mut best, 0.0, 0.0) }
+    overlaps(corners, s, t, mut best, dx / len, dy / len)
+}
+
+/// Every axis that could separate `s` and `t`, where `s.kind <= t.kind`.
+priv fn overlaps_all(corners: [Corner], s: Piece, t: Piece, mut best: Axis) -> bool {
+    if s.kind == HULL {
+        for c in corners[s.first..s.end] {
+            if !overlaps(corners, s, t, mut best, c.nx, c.ny) { return false }
+        }
+    }
+    if s.kind == BOX || t.kind == BOX {
+        if !overlaps(corners, s, t, mut best, 1.0, 0.0) { return false }
+        if !overlaps(corners, s, t, mut best, 0.0, 1.0) { return false }
+    }
+    if s.kind == CIRCLE && t.kind == CIRCLE {
+        return overlaps_between(corners, s, t, mut best, s.x, s.y, t.x, t.y)
+    }
+    if s.kind == CIRCLE && t.kind == BOX {
+        let cx = if s.x < t.x { t.x - t.rx } else { t.x + t.rx }
+        let cy = if s.y < t.y { t.y - t.ry } else { t.y + t.ry }
+        return overlaps_between(corners, s, t, mut best, cx, cy, s.x, s.y)
+    }
+    if t.kind == HULL {
+        for c in corners[t.first..t.end] {
+            if s.kind == CIRCLE && !overlaps_between(corners, s, t, mut best, s.x, s.y, t.x + c.x, t.y + c.y) { return false }
+            if !overlaps(corners, s, t, mut best, c.nx, c.ny) { return false }
+        }
+    }
+    true
+}
+
+/// The corner, or flat side, of `p` that lies furthest along (`nx`, `ny`).
+priv fn support(corners: [Corner], p: Piece, nx: f32, ny: f32) -> Support {
+    if p.kind == CIRCLE { return Support { count: 1, x0: p.x + nx * p.rx, y0: p.y + ny * p.rx } }
+    if p.kind == BOX {
+        let sx = if nx < 0.0 { p.x - p.rx } else { p.x + p.rx }
+        let sy = if ny < 0.0 { p.y - p.ry } else { p.y + p.ry }
+        if nx.abs() > FLAT { return Support { count: 2, x0: sx, y0: p.y + p.ry, x1: sx, y1: p.y - p.ry } }
+        if ny.abs() > FLAT { return Support { count: 2, x0: p.x + p.rx, y0: sy, x1: p.x - p.rx, y1: sy } }
+        return Support { count: 1, x0: sx, y0: sy }
+    }
+    let far: f32 = -1.0e10
+    let best = p.first
+    for i in p.first..p.end {
+        let c = corners[i]
+        let d = nx * c.x + ny * c.y
+        if d > far {
+            far = d
+            best = i
+        }
+        if c.nx * nx + c.ny * ny > FLAT {
+            let e = corners[if i + 1 == p.end { p.first } else { i + 1 }]
+            return Support { count: 2, x0: p.x + c.x, y0: p.y + c.y, x1: p.x + e.x, y1: p.y + e.y }
+        }
+    }
+    let c = corners[best]
+    Support { count: 1, x0: p.x + c.x, y0: p.y + c.y }
+}
+
+priv fn Hits.add(mut h: Hits, swap: bool, ax: f32, ay: f32, bx: f32, by: f32) {
+    let hit = if swap { Hit { ax: bx, ay: by, bx: ax, by: ay } } else { Hit { ax, ay, bx, by } }
+    if h.count == 0 { h.first = hit } else { h.second = hit }
+    h.count += 1
+}
+
+/// Two flat sides: the middle two of their four ends, each projected onto the other side.
+priv fn side_contacts(a: Support, b: Support, nx: f32, ny: f32, swap: bool, mut h: Hits) {
+    let tx = ny
+    let ty = -nx
+    let da = nx * a.x0 + ny * a.y0
+    let db = nx * b.x0 + ny * b.y0
+    // (distance along the side, end): ends 0 and 1 belong to a, 2 and 3 to b
+    let at: [f32; 4] = [tx * a.x0 + ty * a.y0, tx * a.x1 + ty * a.y1, tx * b.x0 + ty * b.y0, tx * b.x1 + ty * b.y1]
+    let end: [u64; 4] = [0, 1, 2, 3]
+    for i in 1..4 {
+        let j = i
+        while j > 0 && at[j] < at[j - 1] {
+            let d = at[j]
+            at[j] = at[j - 1]
+            at[j - 1] = d
+            let e = end[j]
+            end[j] = end[j - 1]
+            end[j - 1] = e
+            j -= 1
+        }
+    }
+    for i in 1..3 {
+        let e = end[i]
+        if e < 2 {
+            let x = if e == 0 { a.x0 } else { a.x1 }
+            let y = if e == 0 { a.y0 } else { a.y1 }
+            let gap = nx * x + ny * y - db
+            if gap <= -TINY { h.add(swap, x, y, x - nx * gap, y - ny * gap) }
+        } else {
+            let x = if e == 2 { b.x0 } else { b.x1 }
+            let y = if e == 2 { b.y0 } else { b.y1 }
+            let gap = nx * x + ny * y - da
+            if gap >= TINY { h.add(swap, x - nx * gap, y - ny * gap, x, y) }
+        }
+    }
+}
+
+/// Contact points between two placed pieces. `sep_x`/`sep_y` is the axis from last step's `Hits`.
+priv fn collide(corners: [Corner], a: Piece, b: Piece, sep_x: f32, sep_y: f32) -> Hits {
+    let swap = a.kind > b.kind
+    let s = if swap { b } else { a }
+    let t = if swap { a } else { b }
+    let best = Axis { depth: 1.0e15, x: 0.0, y: 0.0, sep_x, sep_y }
+    if (sep_x != 0.0 || sep_y != 0.0) && !overlaps(corners, s, t, mut best, sep_x, sep_y) {
+        return Hits { sep_x: best.sep_x, sep_y: best.sep_y }
+    }
+    if !overlaps_all(corners, s, t, mut best) {
+        return Hits { sep_x: best.sep_x, sep_y: best.sep_y }
+    }
+    let h = Hits { collided: true }
+    let sa = support(corners, s, -best.x, -best.y)
+    let sb = support(corners, t, best.x, best.y)
+    if sa.count == 2 && sb.count == 2 {
+        side_contacts(sa, sb, best.x, best.y, swap, mut h)
+    } else if sa.count == 1 && sb.count == 1 {
+        h.add(swap, sa.x0, sa.y0, sb.x0, sb.y0)
+    } else if sa.count == 1 {
+        let q = onto_line(sa.x0, sa.y0, sb)
+        h.add(swap, sa.x0, sa.y0, q.x0, q.y0)
+    } else {
+        let q = onto_line(sb.x0, sb.y0, sa)
+        h.add(swap, q.x0, q.y0, sb.x0, sb.y0)
+    }
+    h
+}
+
+/// The point of the line through both ends of `side` that is nearest to (`x`, `y`).
+priv fn onto_line(x: f32, y: f32, side: Support) -> Support {
+    let dx = side.x1 - side.x0
+    let dy = side.y1 - side.y0
+    let len2 = dx * dx + dy * dy
+    if len2 < 1.0e-20 { return Support { count: 1, x0: side.x0, y0: side.y0 } }
+    let t = ((x - side.x0) * dx + (y - side.y0) * dy) / len2
+    Support { count: 1, x0: side.x0 + dx * t, y0: side.y0 + dy * t }
+}
