@@ -1,0 +1,257 @@
+/// Shared kit: the stage grid, the settled pile, part lists and small mesh builders.
+/// One scene unit is 100 stage pixels. The z = 0 plane is the game's 720x1480 stage.
+namespace bloodshot.concepts
+
+/// Camera height above the stage centre and distance from it. The view is shifted, not tilted,
+/// so anything on z = 0 keeps its exact stage outline while tops still show.
+pub const EYE_Y: f32 = 6.0
+pub const EYE_Z: f32 = 40.0
+
+/// What a surface is, so each look can choose its own material for it.
+@derive(Copy, Eq)
+pub enum Role {
+    Dough, Weave, Crust, Choc, ChocChip, Pink, Frost, Cream, White, Lilac, LilacFoot, Wrap, Cherry, Stem, Leaf, Gold
+    Sponge, Band, Rose, Straw, Seed, Ink, Glint, Blush, Jam
+    CandyA, CandyB, CandyC, CandyD, CandyE
+    LogoTop, LogoBig, LogoBack, Card, CardRim, Text, TextSoft, Label
+    Wall, WallTrim, Shelf, ShelfTrim, Counter, Front, FrontTrim
+    Pill, PillText, Coin, CoinStar, Badge, BadgeText
+    PerkPop, PerkSweep, PerkUp, PerkFace, Straw2, Wood, Plate, PlateTrim, Danger, Guide
+}
+
+@derive(Copy)
+pub struct Part { pub mesh: bloodshot.MeshId, pub role: Role, pub xf: bloodshot.Transform3D }
+
+@derive(Copy)
+pub struct Item { pub tier: u64, pub x: f32, pub y: f32, pub turn: f32 }
+
+/// Bodies settled by the game's own physics (tier, x, y, rotation in stage pixels, y down).
+pub fn pile() -> Vec<Item> {
+    [
+        Item { tier: 1, x: 585.5, y: 1222.7, turn: 0.047 }, Item { tier: 0, x: 470.0, y: 1249.5, turn: 0.0 }
+        Item { tier: 8, x: 249.3, y: 1056.5, turn: 0.0 }, Item { tier: 6, x: 517.0, y: 1036.5, turn: 0.021 }
+        Item { tier: 0, x: 96.5, y: 1061.1, turn: -1.571 }, Item { tier: 2, x: 581.4, y: 870.7, turn: 1.284 }
+        Item { tier: 5, x: 177.4, y: 755.7, turn: 0.148 }, Item { tier: 1, x: 401.8, y: 938.3, turn: 1.204 }
+        Item { tier: 7, x: 442.6, y: 742.3, turn: -0.437 }, Item { tier: 0, x: 282.5, y: 685.0, turn: 2.119 }
+        Item { tier: 4, x: 164.0, y: 601.5, turn: -1.32 }, Item { tier: 3, x: 337.1, y: 597.8, turn: 2.504 }
+        Item { tier: 1, x: 609.6, y: 628.3, turn: 0.684 }, Item { tier: 0, x: 431.3, y: 595.5, turn: 2.721 }
+        Item { tier: 3, x: 537.9, y: 555.9, turn: 0.347 }
+    ]
+}
+
+/// Body size of each tier in stage pixels, from scripts/tiers.gd.
+pub fn body_w(t: u64) -> f32 { [65.0f32, 86.0, 113.8, 138.6, 129.5, 191.6, 239.5, 322.0, 321.0][t] }
+pub fn body_h(t: u64) -> f32 { [27.5f32, 86.0, 113.8, 99.0, 153.0, 191.6, 239.5, 230.0, 401.6][t] }
+
+/// Ladder scale. Small tiers are shown a little larger than life so they stay readable.
+pub fn ladder_scale(t: u64) -> f32 { 0.268 * [1.75f32, 1.45, 1.3, 1.2, 1.16, 1.06, 1.0, 1.0, 1.0][t] }
+
+/// Shelf-top centres of the nine ladder desserts, evenly spaced across the shelf.
+pub fn ladder_x(t: u64) -> f32 {
+    let total = 0.0f32
+    for i in 0..9 { total += body_w(i) * ladder_scale(i) }
+    let gap = (652.0 - total) / 8.0
+    let x = 34.0f32
+    for i in 0..t { x += body_w(i) * ladder_scale(i) + gap }
+    x + body_w(t) * ladder_scale(t) * 0.5
+}
+
+pub fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+/// Where a stage pixel lies on the plane at depth `z`.
+pub fn at_px(x: f32, y: f32, z: f32) -> bloodshot.V3 {
+    let k = depth_scale(z)
+    v((x - 360.0) * 0.01 * k, EYE_Y + ((740.0 - y) * 0.01 - EYE_Y) * k, z)
+}
+pub fn depth_scale(z: f32) -> f32 { (EYE_Z - z) / EYE_Z }
+
+/// Place a model on a stage pixel at depth `z`, turned like a Godot body (clockwise, y down).
+pub fn place(x: f32, y: f32, z: f32, turn: f32, scale: f32) -> bloodshot.Transform3D {
+    let s = scale * depth_scale(z)
+    let t = bloodshot.transform_axis_angle(v(0.0, 0.0, 1.0), 0.0 - turn)
+    bloodshot.Transform3D { origin: at_px(x, y, z), ..t.scaled(s, s, s) }
+}
+
+pub fn moved(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { bloodshot.Transform3D.at(v(x, y, z)) }
+
+/// Ellipsoid-style placement: translate, turn about z, then scale.
+pub fn posed(x: f32, y: f32, z: f32, turn: f32, sx: f32, sy: f32, sz: f32) -> bloodshot.Transform3D {
+    let t = bloodshot.transform_axis_angle(v(0.0, 0.0, 1.0), turn).scaled(sx, sy, sz)
+    bloodshot.Transform3D { origin: v(x, y, z), ..t }
+}
+
+/// Lathe meshes turn about +Y. This lays one down so its axis faces the camera.
+pub fn facing(z: f32, kz: f32) -> bloodshot.Transform3D {
+    let t = bloodshot.Transform3D {}
+    bloodshot.Transform3D { origin: v(0.0, 0.0, z), ..t.pitch(std.f32.PI * 0.5).scaled(1.0, kz, 1.0) }
+}
+
+/// Mesh sink. `lump` pushes every vertex along a smooth field, which gives clay its hand-made shape.
+pub struct Kitchen {
+    pub g: bloodshot.Geometry3D
+    pub lump: f32
+    pub seed: f32
+    pub ball: bloodshot.MeshId
+    pub arc: bloodshot.MeshId
+    pub pill: bloodshot.MeshId
+    pub panel: bloodshot.MeshId
+}
+
+pub fn Kitchen.open(lump: f32) -> Kitchen {
+    let g = bloodshot.Geometry3D {}
+    let ball = g.add(bloodshot.Mesh3D.sphere(1.0, 2))
+    let arc = g.add(tube_arc())
+    let pill = g.add(capsule(1.0, 2.4))
+    let panel = g.add(bloodshot.Mesh3D.panel())
+    Kitchen { g: move g, lump, seed: 1.0, ball, arc, pill, panel }
+}
+
+pub fn Kitchen.add(mut k: Kitchen, move m: bloodshot.Mesh3D) -> bloodshot.MeshId {
+    if k.lump > 0.0 {
+        let n = bloodshot.Noise { seed: 11u32 }
+        let s = k.seed
+        for i in 0..m.positions.len() {
+            let q = m.positions[i]
+            let a = 2.1f32
+            let b = 5.5f32
+            let dx = n.perlin3(q.x * a + s, q.y * a, q.z * a).value + 0.45 * n.perlin3(q.x * b, q.y * b + s, q.z * b).value
+            let dy = n.perlin3(q.x * a, q.y * a + s, q.z * a + 9.0).value + 0.45 * n.perlin3(q.x * b + s, q.y * b, q.z * b + 4.0).value
+            let dz = n.perlin3(q.x * a + 5.0, q.y * a, q.z * a + s).value + 0.45 * n.perlin3(q.x * b, q.y * b + 3.0, q.z * b + s).value
+            // pressed thumb marks: shallow round hollows where a cell noise bottoms out
+            let c = n.worley3(q.x * 2.6 + s, q.y * 2.6, q.z * 2.6).f1.value
+            let press = -0.85 * std.f32.exp(-7.0 * c * c)
+            let out_dir = m.normals[i]
+            m.positions[i] = q.add(v(dx, dy, dz).mul(k.lump)).add(out_dir.mul(press * k.lump))
+        }
+        return k.g.add(m.welded(0.0002).creased_normals(48.0))
+    }
+    k.g.add(move m)
+}
+
+/// Parametric sheet over the unit square; the front faces du x dv.
+pub fn sheet(nu: u64, nv: u64, f: (f32, f32) -> bloodshot.V3) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let row = nv + 1
+    for i in 0..nu + 1 {
+        for j in 0..row {
+            let a = i.to_f32() / nu.to_f32()
+            let b = j.to_f32() / nv.to_f32()
+            m.vertex(f(a, b), v(0.0, 0.0, 1.0), a, b)
+            if i < nu && j < nv {
+                let o = i * row + j
+                m.triangle(o, o + row, o + 1)
+                m.triangle(o + 1, o + row, o + row + 1)
+            }
+        }
+    }
+    m.welded(0.0002).creased_normals(70.0)
+}
+
+/// Capsule along x with overall length `len`.
+pub fn capsule(r: f32, half: f32) -> bloodshot.Mesh3D {
+    let prof: Vec<bloodshot.Profile3D> = []
+    for i in 0..13 {
+        let a = std.f32.PI * 0.5 * (i.to_f32() / 12.0 - 1.0)
+        prof.push(bloodshot.profile3d(r * std.f32.cos(a), r * std.f32.sin(a) - half))
+    }
+    for i in 0..13 {
+        let a = std.f32.PI * 0.5 * i.to_f32() / 12.0
+        prof.push(bloodshot.profile3d(r * std.f32.cos(a), r * std.f32.sin(a) + half))
+    }
+    let m = bloodshot.Mesh3D.lathe(prof, 32)
+    bloodshot.mesh_transform(mut m, bloodshot.transform_axis_angle(v(0.0, 0.0, 1.0), std.f32.PI * 0.5))
+    m
+}
+
+/// Smooth outline through (radius, height) pairs, turned about +Y.
+pub fn turned(pts: [f32], segs: u64) -> bloodshot.Mesh3D {
+    let n = pts.len / 2
+    let prof: Vec<bloodshot.Profile3D> = []
+    for i in 0..n - 1 {
+        let a = if i == 0 { i } else { i - 1 }
+        let d = if i + 2 < n { i + 2 } else { n - 1 }
+        for s in 0..6 {
+            let t = s.to_f32() / 6.0
+            let r = spline(pts[a * 2], pts[i * 2], pts[i * 2 + 2], pts[d * 2], t)
+            let y = spline(pts[a * 2 + 1], pts[i * 2 + 1], pts[i * 2 + 3], pts[d * 2 + 1], t)
+            prof.push(bloodshot.profile3d(std.f32.max(r, 0.0), y))
+        }
+    }
+    prof.push(bloodshot.profile3d(pts[n * 2 - 2], pts[n * 2 - 1]))
+    bloodshot.Mesh3D.lathe_profile(prof, bloodshot.LatheOptions { segments: segs.to_u32(), crease_deg: 60.0 })
+}
+
+pub fn spline(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
+    0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t)
+}
+
+/// Round-edged drum: radius `r`, from `lo` to `hi`, edge radius `e`.
+pub fn drum(r: f32, lo: f32, hi: f32, e: f32, segs: u64) -> bloodshot.Mesh3D {
+    let prof: Vec<bloodshot.Profile3D> = [bloodshot.profile3d(0.0, lo)]
+    for i in 0..9 {
+        let a = std.f32.PI * 0.5 * i.to_f32() / 8.0
+        prof.push(bloodshot.profile3d(r - e + e * std.f32.sin(a), lo + e - e * std.f32.cos(a)))
+    }
+    // rows up the side for the same reason
+    let rows = ((hi - lo - 2.0 * e) / 0.06).to_u64()
+    for i in 1..rows { prof.push(bloodshot.profile3d(r, lo + e + (hi - lo - 2.0 * e) * i.to_f32() / rows.to_f32())) }
+    for i in 0..9 {
+        let a = std.f32.PI * 0.5 * i.to_f32() / 8.0
+        prof.push(bloodshot.profile3d(r - e + e * std.f32.cos(a), hi - e + e * std.f32.sin(a)))
+    }
+    // rings across the top, so clay can dent there too
+    for i in 0..5 { prof.push(bloodshot.profile3d((r - e) * (1.0 - (i + 1).to_f32() / 6.0), hi)) }
+    prof.push(bloodshot.profile3d(0.0, hi))
+    bloodshot.Mesh3D.lathe_profile(prof, bloodshot.LatheOptions { segments: segs.to_u32(), crease_deg: 60.0 })
+}
+
+/// Half ring of radius 1 opening upward (a smile), with round ends.
+priv fn tube_arc() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let knots: Vec<bloodshot.Sweep3D> = []
+    for i in 0..15 {
+        let a = std.f32.PI * (1.08 + 0.84 * i.to_f32() / 14.0)
+        knots.push(bloodshot.section3d(v(std.f32.cos(a), std.f32.sin(a), 0.0), 0.2, 0.2))
+    }
+    m.sweep(knots, v(0.0, 0.0, 1.0), 14, 3)
+    let ball = bloodshot.Mesh3D.sphere(0.2, 1)
+    m.push_mesh(ball, bloodshot.Transform3D.at(knots[0].center))
+    m.push_mesh(ball, bloodshot.Transform3D.at(knots[14].center))
+    m
+}
+
+/// Tube through points with per-point radius.
+pub fn tube(pts: [bloodshot.V3], radii: [f32], wide: bloodshot.V3, sides: u64) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let knots: Vec<bloodshot.Sweep3D> = []
+    for i in 0..pts.len { knots.push(bloodshot.section3d(pts[i], radii[i], radii[i])) }
+    m.sweep(knots, wide, sides, 4)
+    m
+}
+
+@derive(Copy, Eq)
+pub enum Eyes { Open, Smiling, Asleep, Wink }
+
+/// Eyes, mouth and cheeks on a front surface. `bulge` is the depth of that surface at an x offset.
+pub fn face(mut out: Vec<Part>, k: Kitchen, x: f32, y: f32, z: f32, s: f32, eyes: Eyes, curve: f32) {
+    let z = z + k.lump * 0.7
+    for side in 0..2 {
+        let d = if side == 0 { -1.0f32 } else { 1.0f32 }
+        let ex = x + d * 1.9 * s
+        let ez = z - curve * (1.9 * s) * (1.9 * s)
+        let open = eyes == Eyes.Open || (eyes == Eyes.Wink && side == 0)
+        if open {
+            out.push(Part { mesh: k.ball, role: .Ink, xf: posed(ex, y, ez, 0.0, 0.62 * s, 0.74 * s, 0.3 * s) })
+            out.push(Part { mesh: k.ball, role: .Glint, xf: posed(ex - 0.2 * s, y + 0.27 * s, ez + 0.24 * s, 0.0, 0.23 * s, 0.25 * s, 0.1 * s) })
+            out.push(Part { mesh: k.ball, role: .Glint, xf: posed(ex + 0.22 * s, y - 0.28 * s, ez + 0.24 * s, 0.0, 0.11 * s, 0.11 * s, 0.07 * s) })
+        } else {
+            let turn = if eyes == Eyes.Asleep { 0.0f32 } else { std.f32.PI }
+            let dy = if eyes == Eyes.Asleep { 0.2 * s } else { -0.25 * s }
+            out.push(Part { mesh: k.arc, role: .Ink, xf: posed(ex, y + dy, ez + 0.04 * s, turn, 0.62 * s, 0.62 * s, 0.7 * s) })
+        }
+        let cx = x + d * 2.95 * s
+        let cz = z - curve * (2.95 * s) * (2.95 * s)
+        out.push(Part { mesh: k.ball, role: .Blush, xf: posed(cx, y - 0.95 * s, cz, 0.0, 0.62 * s, 0.38 * s, 0.1 * s) })
+    }
+    out.push(Part { mesh: k.arc, role: .Ink, xf: posed(x, y - 0.5 * s, z + 0.03 * s, 0.0, 0.66 * s, 0.62 * s, 0.7 * s) })
+}

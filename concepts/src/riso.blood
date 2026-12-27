@@ -1,0 +1,308 @@
+/// Look 5. A flat print: four ink plates, each halftoned at its own angle and laid down slightly off.
+namespace bloodshot.concepts
+
+/// How much pink, yellow, blue and navy a shape takes.
+@derive(Copy)
+pub struct Tint { pub p: f32, pub y: f32, pub b: f32, pub k: f32 }
+
+priv fn mix(p: f32, y: f32, b: f32, k: f32) -> Tint { Tint { p, y, b, k } }
+
+priv fn recipe(role: Role) -> Tint {
+    match role {
+        .Dough | .Weave => mix(0.16, 0.62, 0.0, 0.0)
+        .Crust => mix(0.42, 0.95, 0.0, 0.0)
+        .Choc => mix(0.78, 1.0, 0.3, 0.0)
+        .ChocChip => mix(1.0, 1.0, 0.0, 0.72)
+        .Sponge => mix(0.6, 1.0, 0.24, 0.0)
+        .Pink | .Frost => mix(0.66, 0.0, 0.0, 0.0)
+        .Band => mix(0.32, 0.0, 0.0, 0.0)
+        .Cream => mix(0.0, 0.16, 0.0, 0.0)
+        .Lilac => mix(0.4, 0.0, 0.3, 0.0)
+        .LilacFoot => mix(0.55, 0.0, 0.66, 0.0)
+        .Wrap => mix(0.0, 0.0, 0.62, 0.0)
+        .CandyA => mix(0.95, 0.0, 0.0, 0.0)
+        .CandyB => mix(0.0, 1.0, 0.0, 0.0)
+        .CandyC => mix(0.0, 0.0, 0.45, 0.0)
+        .CandyD => mix(0.0, 0.8, 0.45, 0.0)
+        .CandyE => mix(0.5, 0.0, 0.7, 0.0)
+        .Cherry | .Jam | .Straw => mix(1.0, 0.75, 0.0, 0.0)
+        .Seed => mix(0.0, 0.7, 0.0, 0.0)
+        .Stem | .Leaf => mix(0.0, 0.9, 0.72, 0.0)
+        .Gold | .Coin | .Badge => mix(0.08, 1.0, 0.0, 0.0)
+        .Rose => mix(0.95, 0.12, 0.0, 0.0)
+        .Ink | .Text | .TextSoft | .BadgeText | .CardRim | .Pill => mix(0.0, 0.0, 0.0, 1.0)
+        .Blush => mix(0.75, 0.2, 0.0, 0.0)
+        .LogoBig => mix(0.0, 1.0, 0.0, 0.0)
+        .LogoBack => mix(0.0, 0.0, 0.0, 1.0)
+        .PerkPop => mix(1.0, 0.0, 0.0, 0.0)
+        .PerkSweep => mix(0.0, 0.0, 1.0, 0.0)
+        .PerkUp => mix(0.0, 1.0, 0.8, 0.0)
+        .Straw2 => mix(0.1, 1.0, 0.0, 0.0)
+        .Wood => mix(0.6, 0.9, 0.2, 0.0)
+        .PlateTrim => mix(0.0, 0.0, 0.0, 1.0)
+        .Label => mix(0.0, 0.0, 0.0, 1.0)
+        _ => mix(0.0, 0.0, 0.0, 0.0)
+    }
+}
+
+/// Extra ink that rises across a shape, from upper left to lower right.
+priv fn shade_of(role: Role) -> Tint {
+    match role {
+        .Dough | .Weave => mix(0.34, 0.3, 0.0, 0.0)
+        .Crust => mix(0.35, 0.0, 0.1, 0.0)
+        .Choc | .Sponge => mix(0.2, 0.0, 0.2, 0.0)
+        .Pink | .Frost => mix(0.42, 0.0, 0.0, 0.0)
+        .Lilac => mix(0.1, 0.0, 0.2, 0.0)
+        .Wrap => mix(0.12, 0.0, 0.2, 0.0)
+        .White | .Cream => mix(0.12, 0.05, 0.16, 0.0)
+        .CandyA => mix(0.0, 0.0, 0.2, 0.0)
+        .Band => mix(0.2, 0.0, 0.0, 0.0)
+        .LogoBig => mix(0.62, 0.0, 0.0, 0.0)
+        .LogoTop => mix(0.5, 0.0, 0.0, 0.0)
+        .Straw | .Jam | .Cherry | .Rose => mix(0.0, 0.0, 0.24, 0.0)
+        _ => mix(0.0, 0.0, 0.0, 0.0)
+    }
+}
+
+pub struct Press { pub w: u64, pub h: u64, pub p: Vec<f32>, pub y: Vec<f32>, pub b: Vec<f32>, pub k: Vec<f32> }
+
+pub fn Press.new(w: u64, h: u64) -> Press {
+    Press { w, h, p: Vec.filled<f32>(w * h, 0.0f32), y: Vec.filled<f32>(w * h, 0.0f32), b: Vec.filled<f32>(w * h, 0.0f32), k: Vec.filled<f32>(w * h, 0.0f32) }
+}
+
+/// Lay a shape down in pixel space, knocking out what is under it. `grow` fattens it, `over` adds
+/// ink on top instead of knocking out.
+pub fn Press.stamp(mut s: Press, cut: Cut, ink: Tint, shade: Tint, grow: f32, over: bool) {
+    let x0 = 1.0e9f32
+    let y0 = 1.0e9f32
+    let x1 = -1.0e9f32
+    let y1 = -1.0e9f32
+    for q in cut.outer {
+        x0 = std.f32.min(x0, q.x)
+        y0 = std.f32.min(y0, q.y)
+        x1 = std.f32.max(x1, q.x)
+        y1 = std.f32.max(y1, q.y)
+    }
+    let pad = grow + 1.5
+    let ia = std.f32.max(x0 - pad, 0.0).to_u64()
+    let ja = std.f32.max(y0 - pad, 0.0).to_u64()
+    let ib = std.f32.clamp(x1 + pad, 0.0, s.w.to_f32()).to_u64()
+    let jb = std.f32.clamp(y1 + pad, 0.0, s.h.to_f32()).to_u64()
+    let span = std.f32.max(x1 - x0 + y1 - y0, 1.0)
+    for j in ja..jb {
+        let py = j.to_f32() + 0.5
+        for i in ia..ib {
+            let px = i.to_f32() + 0.5
+            let c = std.f32.clamp(0.5 - edge(cut, px, py) + grow, 0.0, 1.0)
+            if c <= 0.0 { continue }
+            let g = (px - x0 + py - y0) / span
+            let t = std.f32.clamp((g - 0.35) / 0.6, 0.0, 1.0)
+            let at = j * s.w + i
+            if over {
+                s.p[at] = std.f32.max(s.p[at], ink.p * c)
+                s.y[at] = std.f32.max(s.y[at], ink.y * c)
+                s.b[at] = std.f32.max(s.b[at], ink.b * c)
+                s.k[at] = std.f32.max(s.k[at], ink.k * c)
+            } else {
+                s.p[at] += (ink.p + shade.p * t - s.p[at]) * c
+                s.y[at] += (ink.y + shade.y * t - s.y[at]) * c
+                s.b[at] += (ink.b + shade.b * t - s.b[at]) * c
+                s.k[at] += (ink.k + shade.k * t - s.k[at]) * c
+            }
+        }
+    }
+}
+
+/// Signed distance to a cut, negative inside.
+priv fn edge(cut: Cut, x: f32, y: f32) -> f32 {
+    let (d, hit) = ring_dist(cut.outer, x, y)
+    let best = d
+    let within = hit
+    for h in cut.holes {
+        let (e, sunk) = ring_dist(h, x, y)
+        best = std.f32.min(best, e)
+        if sunk { within = false }
+    }
+    let r = std.f32.sqrt(best)
+    if within { 0.0 - r } else { r }
+}
+
+priv fn ring_dist(p: [bloodshot.Point2], x: f32, y: f32) -> (f32, bool) {
+    let best = 1.0e12f32
+    let hit = false
+    let a = p[p.len - 1]
+    for b in p {
+        let ex = b.x - a.x
+        let ey = b.y - a.y
+        let wx = x - a.x
+        let wy = y - a.y
+        let l = ex * ex + ey * ey
+        let t = if l > 0.0 { std.f32.clamp((wx * ex + wy * ey) / l, 0.0, 1.0) } else { 0.0 }
+        let dx = wx - t * ex
+        let dy = wy - t * ey
+        best = std.f32.min(best, dx * dx + dy * dy)
+        if (a.y > y) != (b.y > y) && x < ex * (y - a.y) / ey + a.x { hit = !hit }
+        a = b
+    }
+    (best, hit)
+}
+
+/// Move a cut from scene units around a stage pixel to page pixels, y down.
+priv fn to_page(c: Cut, x: f32, y: f32, turn: f32, scale: f32, zoom: f32) -> Cut {
+    let co = std.f32.cos(turn)
+    let si = std.f32.sin(turn)
+    let k = 100.0 * scale * zoom
+    Cut {
+        outer: [bloodshot.pt2(x * zoom + k * (q.x * co + q.y * si), y * zoom + k * (q.x * si - q.y * co)) for q in c.outer]
+        holes: [[bloodshot.pt2(x * zoom + k * (q.x * co + q.y * si), y * zoom + k * (q.x * si - q.y * co)) for q in h] for h in c.holes]
+    }
+}
+
+priv fn page(xy: [f32], zoom: f32) -> Cut { solid([bloodshot.pt2(xy[i * 2] * zoom, xy[i * 2 + 1] * zoom) for i in 0..xy.len / 2]) }
+priv fn page_box(x: f32, y: f32, w: f32, h: f32, r: f32, zoom: f32) -> Cut {
+    solid([bloodshot.pt2((x + q.x) * zoom, (y + q.y) * zoom) for q in bloodshot.rounded_rect_pts(w, h, r, 12)])
+}
+
+/// Print one sticker: shadow, key line, then each layer.
+priv fn print_one(mut s: Press, k: Sticker, zoom: f32, line: f32, shadow: f32) {
+    let none = mix(0.0, 0.0, 0.0, 0.0)
+    if shadow > 0.0 {
+        for f in k.flats {
+            if f.layer > 1 { continue }
+            s.stamp(to_page(f.cut, k.x + shadow, k.y + shadow * 1.2, k.turn, k.scale, zoom), mix(0.0, 0.0, 0.34, 0.0), none, 0.0, true)
+        }
+    }
+    let top = 0u64
+    for f in k.flats { top = if f.layer > top { f.layer } else { top } }
+    if line > 0.0 {
+        for f in k.flats {
+            if small(f.role) { continue }
+            s.stamp(to_page(f.cut, k.x, k.y, k.turn, k.scale, zoom), mix(0.0, 0.0, 0.0, 1.0), none, line * zoom, false)
+        }
+    }
+    for l in 0..top + 1 { for f in k.flats {
+        if f.layer != l { continue }
+        let c = to_page(f.cut, k.x, k.y, k.turn, k.scale, zoom)
+        // pieces that overlap a neighbour of the same colour get a hairline of their own
+        if line > 0.0 && k.scale > 0.9 && lined(f.role) && l > 0 { s.stamp(c, mix(0.0, 0.0, 0.0, 1.0), none, 0.9 * zoom, false) }
+        s.stamp(c, recipe(f.role), if k.scale < 0.6 { none } else { shade_of(f.role) }, 0.0, false)
+    } }
+}
+priv fn small(r: Role) -> bool {
+    match r { .Ink | .Glint | .Blush | .Seed | .CandyB | .CandyC | .CandyE | .Text | .TextSoft | .BadgeText | .PillText | .Label | .CoinStar => true, _ => false }
+}
+priv fn lined(r: Role) -> bool {
+    match r { .White | .Cream | .Rose | .Straw | .Weave | .Dough | .Crust | .LilacFoot | .Lilac | .Jam | .Cherry | .Frost | .Pink => true, _ => false }
+}
+
+/// Screen one plate: round dots on a rotated grid, solid above full cover.
+priv fn dots(c: f32, x: f32, y: f32, angle: f32, pitch: f32) -> f32 {
+    if c <= 0.015 { return 0.0 }
+    if c >= 0.97 { return 1.0 }
+    let co = std.f32.cos(angle)
+    let si = std.f32.sin(angle)
+    let f = std.f32.TAU / pitch
+    let a = std.f32.cos((x * co + y * si) * f)
+    let b = std.f32.cos((y * co - x * si) * f)
+    let screen = 0.5 - 0.25 * (a + b)
+    // the cosine screen is not linear in area, so bend the cover to match
+    let bend = 0.5 + 0.5 * std.f32.clamp((c - 0.5) * 1.72 + 0.6 * (c - 0.5) * (c - 0.5) * (c - 0.5), -0.98, 0.98)
+    let want = bend * std.f32.min(c / 0.12, 1.0)
+    std.f32.clamp((want - screen) * pitch * 0.55 + 0.5, 0.0, 1.0)
+}
+
+priv fn grab(d: [f32], w: u64, h: u64, x: f32, y: f32) -> f32 {
+    let fx = std.f32.clamp(x - 0.5, 0.0, (w - 2).to_f32())
+    let fy = std.f32.clamp(y - 0.5, 0.0, (h - 2).to_f32())
+    let i = fx.to_u64()
+    let j = fy.to_u64()
+    let u = fx - i.to_f32()
+    let t = fy - j.to_f32()
+    let a = d[j * w + i] * (1.0 - u) + d[j * w + i + 1] * u
+    let b = d[(j + 1) * w + i] * (1.0 - u) + d[(j + 1) * w + i + 1] * u
+    a * (1.0 - t) + b * t
+}
+
+/// Compose the whole page and return RGBA bytes.
+pub fn print_page(w: u64, h: u64) -> Vec<u8> {
+    let z = w.to_f32() / 720.0
+    let s = Press.new(w, h)
+    let none = mix(0.0, 0.0, 0.0, 0.0)
+    let key = mix(0.0, 0.0, 0.0, 1.0)
+    // wall and its rays, fanning out from behind the jar
+    s.stamp(page([-5.0, -5.0, 725.0, -5.0, 725.0, 1300.0, -5.0, 1300.0], z), mix(0.0, 0.0, 0.34, 0.0), none, 0.0, false)
+    for i in 0..18 {
+        let a = std.f32.TAU * i.to_f32() / 18.0
+        let e = a + std.f32.TAU / 36.0
+        s.stamp(page([360.0, 860.0, 360.0 + 1500.0 * std.f32.cos(a), 860.0 + 1500.0 * std.f32.sin(a), 360.0 + 1500.0 * std.f32.cos(e), 860.0 + 1500.0 * std.f32.sin(e)], z), mix(0.0, 0.0, 0.2, 0.0), none, 0.0, false)
+    }
+    // table and counter
+    s.stamp(page([-5.0, 1226.0, 725.0, 1226.0, 725.0, 1322.0, -5.0, 1322.0], z), mix(0.0, 1.0, 0.0, 0.0), none, 0.0, false)
+    s.stamp(page([-5.0, 1322.0, 725.0, 1322.0, 725.0, 1485.0, -5.0, 1485.0], z), mix(0.86, 0.0, 0.0, 0.0), none, 0.0, false)
+    s.stamp(page([-5.0, 1320.0, 725.0, 1320.0, 725.0, 1325.0, -5.0, 1325.0], z), key, none, 0.0, false)
+    s.stamp(page([-5.0, 1223.0, 725.0, 1223.0, 725.0, 1227.0, -5.0, 1227.0], z), key, none, 0.0, false)
+    // shelf with its shadow
+    s.stamp(page_box(368.0, 262.0, 700.0, 30.0, 4.0, z), mix(0.0, 0.0, 0.8, 0.0), none, 0.0, true)
+    for i in 0..2 {
+        let x = 90.0 + 540.0 * i.to_f32()
+        s.stamp(page([x - 11.0, 240.0, x + 11.0, 240.0, x + 11.0, 276.0, x, 290.0, x - 11.0, 276.0], z), mix(0.0, 1.0, 0.0, 0.0), none, 0.0, false)
+    }
+    s.stamp(page_box(360.0, 238.0, 700.0, 22.0, 5.0, z), mix(1.0, 0.1, 0.0, 0.0), none, 0.0, false)
+    s.stamp(page_box(360.0, 246.5, 700.0, 5.0, 2.0, z), mix(1.0, 0.1, 0.55, 0.0), none, 0.0, false)
+    // jar: shadow on the table, bare paper inside, navy line around
+    s.stamp(page([110.0, 1290.0, 700.0, 1262.0, 716.0, 1272.0, 660.0, 1296.0], z), mix(0.0, 0.0, 0.5, 0.0), none, 0.0, true)
+    s.stamp(page_box(360.0, 856.0, 580.0, 862.0, 58.0, z), key, none, 0.0, false)
+    s.stamp(page_box(360.0, 856.0, 570.0, 852.0, 53.0, z), mix(0.0, 0.0, 0.16, 0.0), none, 0.0, false)
+    s.stamp(page_box(360.0, 844.0, 554.0, 838.0, 42.0, z), none, mix(0.0, 0.0, 0.05, 0.0), 0.0, false)
+    s.stamp(page_box(360.0, 426.0, 612.0, 34.0, 17.0, z), key, none, 0.0, false)
+    s.stamp(page_box(360.0, 426.0, 602.0, 24.0, 12.0, z), none, mix(0.0, 0.0, 0.2, 0.0), 0.0, false)
+    for i in 0..17 { s.stamp(page_box(104.0 + 32.0 * i.to_f32(), 479.0, 20.0, 6.0, 1.0, z), mix(1.0, 0.0, 0.0, 0.0), none, 0.0, false) }
+    for i in 0..9 {
+        let y = 460.0 + 24.0 * i.to_f32()
+        if std.f32.abs(y - 479.0) < 9.0 { continue }
+        s.stamp(page_box(AIM_X, y, 7.0, 7.0, 3.4, z), key, none, 0.0, false)
+    }
+    for k in food_stickers() {
+        let tiny = k.scale < 0.6
+        print_one(mut s, k, z, if tiny { 1.7 } else { 2.6 }, if tiny { 0.0 } else { 6.0 })
+    }
+    for k in control_stickers() { print_one(mut s, k, z, if k.scale < 0.6 { 1.6 } else { 2.2 }, if k.depth < 0.5 { 6.0 } else { 0.0 }) }
+    ink_up(s, z)
+}
+
+/// Halftone, misregister, wear and overprint the plates on warm paper.
+priv fn ink_up(s: Press, z: f32) -> Vec<u8> {
+    let n = bloodshot.Noise { seed: 12u32 }
+    let out = Vec.with_capacity<u8>(s.w * s.h * 4)
+    let pitch = 3.5 * z
+    let ex = 1.0 / (z * 100.0)
+    for j in 0..s.h { for i in 0..s.w {
+        let x = i.to_f32() + 0.5
+        let y = j.to_f32() + 0.5
+        // each drum sits slightly off, and pink is a touch rotated
+        let p = dots(grab(s.p, s.w, s.h, x - 1.5 * z + 0.0011 * y, y + 1.0 * z), x, y, 1.309, pitch)
+        let yl = dots(grab(s.y, s.w, s.h, x + 1.3 * z, y - 0.9 * z), x, y, 0.0, pitch)
+        let b = dots(grab(s.b, s.w, s.h, x - 0.5 * z, y - 1.4 * z), x, y, 0.262, pitch)
+        let k = grab(s.k, s.w, s.h, x, y)
+        // starved spots and slow density drift
+        let q = (j * s.w + i).to_u32()
+        let drift = 0.05 * n.perlin3(x * ex * 1.3, y * ex * 1.3, 2.0).value
+        let speck = n.perlin3(x * 0.42, y * 0.42, 5.0).value
+        let hole = std.f32.clamp((speck - 0.42) * 5.0, 0.0, 1.0) * 0.55
+        let fuzz = 0.10 * n.hash1(q)
+        let d = std.f32.clamp(0.97 + drift - fuzz - hole, 0.0, 1.0)
+        let dk = std.f32.clamp(0.98 + 0.5 * drift - 0.5 * fuzz - 0.6 * hole, 0.0, 1.0)
+        let tooth = 1.0 - 0.018 * n.hash1(q + 7919u32) - 0.012 * n.perlin3(x * 0.09, y * 0.3, 9.0).value
+        let r = 0.982 * tooth
+        let g = 0.955 * tooth
+        let u = 0.892 * tooth
+        r *= (1.0 - p * d * 0.0) * (1.0 - yl * d * 0.0) * (1.0 - b * d * 0.98) * (1.0 - k * dk * 0.83)
+        g *= (1.0 - p * d * 0.70) * (1.0 - yl * d * 0.15) * (1.0 - b * d * 0.44) * (1.0 - k * dk * 0.84)
+        u *= (1.0 - p * d * 0.42) * (1.0 - yl * d * 0.86) * (1.0 - b * d * 0.18) * (1.0 - k * dk * 0.64)
+        out.push((std.f32.clamp(r, 0.0, 1.0) * 255.0 + 0.5).to_u8())
+        out.push((std.f32.clamp(g, 0.0, 1.0) * 255.0 + 0.5).to_u8())
+        out.push((std.f32.clamp(u, 0.0, 1.0) * 255.0 + 0.5).to_u8())
+        out.push(255u8)
+    } }
+    out
+}

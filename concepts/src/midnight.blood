@@ -1,0 +1,202 @@
+/// Look 4. A diner after closing: jelly desserts glowing in the dark under a neon sign.
+namespace bloodshot.concepts
+
+priv fn soak(x: f32, deep: f32) -> f32 { 0.0 - std.f32.ln(std.f32.max(x, 0.02)) * deep }
+
+/// Coloured jelly. `deep` is how fast it absorbs, `milk` how cloudy it is, `glow` its inner light.
+priv fn jelly(r: u8, g: u8, b: u8, deep: f32, milk: f32, glow: f32) -> bloodshot.Material3D {
+    let c = bloodshot.V3.srgb(r, g, b)
+    bloodshot.Material3D {
+        albedo: v(1.0, 1.0, 1.0), ior: 1.36, roughness: 0.03, transmission: 1.0, transparent_shadows: true
+        sigma_a: v(soak(c.x, deep), soak(c.y, deep), soak(c.z, deep)), sigma_s: v(milk, milk, milk), phase_g: 0.3, emission: c.mul(glow)
+    }
+}
+
+priv fn thinner(m: bloodshot.Material3D, k: f32) -> bloodshot.Material3D {
+    if m.ior <= 1.0 { return m.clone() }
+    bloodshot.Material3D { sigma_a: m.sigma_a.mul(k), sigma_s: m.sigma_s.mul(k), emission: m.emission.mul(k), ..m.clone() }
+}
+
+/// Opaque glossy candy with a little light of its own.
+priv fn lit(r: u8, g: u8, b: u8, glow: f32, white: bloodshot.Map3D) -> bloodshot.Material3D {
+    let c = bloodshot.V3.srgb(r, g, b)
+    bloodshot.Material3D { albedo: c, roughness: 0.25, clearcoat: 0.9, coat_roughness: 0.06, emission: c.mul(glow), emissive_map: white }
+}
+
+priv fn neon(r: f32, g: f32, b: f32) -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), emission: v(r, g, b) }
+}
+priv fn chrome() -> bloodshot.Material3D { bloodshot.Material3D { albedo: v(0.75, 0.76, 0.82), metallic: 1.0, roughness: 0.12 } }
+
+priv fn candy_mat(role: Role, w: bloodshot.Map3D) -> bloodshot.Material3D {
+    match role {
+        .Dough => jelly(255u8, 200u8, 96u8, 1.5, 7.0, 0.62)
+        .Weave => lit(255u8, 190u8, 84u8, 0.4, w)
+        .Crust => jelly(255u8, 150u8, 44u8, 1.4, 3.0, 0.85)
+        .Choc => jelly(176u8, 96u8, 50u8, 1.4, 2.6, 0.72)
+        .ChocChip => lit(92u8, 38u8, 24u8, 0.1, w)
+        .Pink => lit(255u8, 62u8, 150u8, 0.42, w)
+        .Frost => jelly(255u8, 84u8, 164u8, 1.3, 3.4, 0.8)
+        .Cream => lit(255u8, 236u8, 196u8, 0.34, w)
+        .White => jelly(240u8, 218u8, 255u8, 0.5, 2.4, 0.3)
+        .Lilac => jelly(156u8, 100u8, 255u8, 1.0, 2.2, 0.85)
+        .LilacFoot => lit(124u8, 70u8, 240u8, 0.3, w)
+        .Wrap => jelly(30u8, 160u8, 255u8, 1.0, 2.2, 0.8)
+        .Cherry => jelly(255u8, 24u8, 50u8, 1.8, 0.8, 1.6)
+        .Jam => jelly(255u8, 22u8, 70u8, 1.8, 1.0, 0.85)
+        .Straw => jelly(255u8, 34u8, 50u8, 1.7, 1.6, 1.0)
+        .Seed => lit(255u8, 214u8, 90u8, 0.5, w)
+        .Stem => lit(70u8, 200u8, 90u8, 0.3, w)
+        .Leaf => lit(40u8, 220u8, 120u8, 0.35, w)
+        .Gold => lit(255u8, 190u8, 50u8, 0.4, w)
+        .Sponge => jelly(160u8, 78u8, 40u8, 0.9, 1.8, 0.27)
+        .Band => lit(255u8, 110u8, 190u8, 0.45, w)
+        .Rose => lit(255u8, 40u8, 130u8, 0.42, w)
+        .Ink => bloodshot.Material3D { albedo: v(0.012, 0.006, 0.02), roughness: 0.15, clearcoat: 1.0, coat_roughness: 0.05 }
+        .Glint => neon(1.6, 1.6, 1.8)
+        .Blush => lit(255u8, 80u8, 130u8, 0.55, w)
+        .CandyA => jelly(255u8, 40u8, 132u8, 1.8, 1.4, 2.0)
+        .CandyB => lit(255u8, 220u8, 60u8, 0.6, w)
+        .CandyC => lit(60u8, 226u8, 255u8, 0.6, w)
+        .CandyD => lit(110u8, 255u8, 120u8, 0.6, w)
+        .CandyE => lit(190u8, 120u8, 255u8, 0.6, w)
+        .Card => lit(34u8, 18u8, 62u8, 0.25, w)
+        .CardRim => neon(0.35, 1.7, 2.1)
+        .Text => neon(1.9, 1.75, 1.5)
+        .TextSoft => neon(0.5, 1.5, 1.9)
+        .Label => neon(1.5, 1.4, 1.7)
+        .Pill => lit(74u8, 44u8, 124u8, 0.3, w)
+        .PillText => neon(1.8, 1.7, 1.6)
+        .Coin => lit(255u8, 190u8, 40u8, 0.55, w)
+        .CoinStar => neon(1.7, 1.6, 1.1)
+        .Badge => lit(255u8, 196u8, 50u8, 0.6, w)
+        .BadgeText => lit(40u8, 14u8, 40u8, 0.0, w)
+        .PerkPop => lit(255u8, 40u8, 130u8, 0.7, w)
+        .PerkSweep => lit(40u8, 150u8, 255u8, 0.7, w)
+        .PerkUp => lit(50u8, 230u8, 110u8, 0.6, w)
+        .PerkFace => lit(36u8, 20u8, 66u8, 0.25, w)
+        .Straw2 => lit(255u8, 200u8, 70u8, 0.5, w)
+        .Wood => lit(230u8, 130u8, 60u8, 0.45, w)
+        .Plate => lit(40u8, 22u8, 72u8, 0.25, w)
+        .PlateTrim => neon(1.9, 0.35, 1.3)
+        .Danger => neon(2.4, 0.25, 0.7)
+        .Guide => neon(1.2, 1.4, 1.6)
+        _ => lit(120u8, 100u8, 160u8, 0.1, w)
+    }
+}
+
+/// One glass tube run around an outline.
+priv fn neon_loop(p: [bloodshot.Point2], r: f32) -> bloodshot.Mesh3D {
+    // even spacing keeps the bends round
+    let total = 0.0f32
+    let n = p.len
+    for i in 0..n { total += hyp(p[i], p[(i + 1) % n]) }
+    let count = (total / 0.05).to_u64() + 8
+    let step = total / count.to_f32()
+    let pts: Vec<bloodshot.V3> = []
+    let rad: Vec<f32> = []
+    let i = 0u64
+    let base = 0.0f32
+    for j in 0..count + 1 {
+        let want = step * j.to_f32()
+        while i < n - 1 && base + hyp(p[i], p[(i + 1) % n]) < want {
+            base += hyp(p[i], p[(i + 1) % n])
+            i += 1
+        }
+        let l = std.f32.max(hyp(p[i], p[(i + 1) % n]), 0.00001)
+        let t = std.f32.clamp((want - base) / l, 0.0, 1.0)
+        let a = p[i]
+        let b = p[(i + 1) % n]
+        pts.push(v(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, 0.0))
+        rad.push(r)
+    }
+    tube(pts, rad, v(0.0, 0.0, 1.0), 10)
+}
+priv fn hyp(a: bloodshot.Point2, b: bloodshot.Point2) -> f32 {
+    std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
+}
+
+pub fn midnight_set(mut k: Kitchen, mut props: Vec<Prop>) fails { bloodshot.Error } {
+    let white = bloodshot.Color2D.fill(4u32, 4u32, bloodshot.Rgba2D { r: 1.0, g: 1.0, b: 1.0 }).upload_srgb(mut k.g)?
+    let parts: Vec<Part> = []
+    let cast = cast_of(mut k)
+    jarful(mut parts, cast)
+    let small: Vec<Part> = []
+    ladder(mut small, cast)
+    let mid: Vec<Part> = []
+    upcoming(mut mid, cast)
+    // light crosses less jelly in a small piece, so scale its density to match the big ones
+    wear(mut props, small) { r => thinner(candy_mat(r, white), 3.6) }
+    wear(mut props, mid) { r => thinner(candy_mat(r, white), 2.0) }
+    scores(mut parts, mut k)
+    controls(mut parts, mut k)
+    marks(mut parts, mut k)
+    wear(mut props, parts) { r => candy_mat(r, white) }
+    let id = bloodshot.Transform3D {}
+    // the sign: backing board, dark letter faces, a glowing tube round each letter
+    let a = shift_cuts(text_cuts("Dessert", .Title, 0.66, 0.03), -0.16, 0.12, 0.075, 1.0)
+    let b = shift_cuts(text_cuts("Drop", .Title, 0.98, 0.03), 0.27, -0.74, 0.075, 1.0)
+    let sign = place(150.0, 82.0, WALL_Z + 0.12, 0.0, 1.0)
+    for row in 0..2 {
+        let cuts = if row == 0 { a.view_of() } else { b.view_of() }
+        let hot = if row == 0 { neon(2.6, 0.42, 1.5) } else { neon(2.7, 1.35, 0.28) }
+        let fill = if row == 0 { lit(200u8, 40u8, 130u8, 0.14, white) } else { lit(220u8, 96u8, 20u8, 0.14, white) }
+        let face_id = k.g.add(slab_of(cuts, 0.1, 0.02))
+        props.push(Prop { mesh: face_id, xf: sign, mat: fill })
+        for c in cuts {
+            let up = bloodshot.Transform3D.at(v(0.0, 0.0, 0.13))
+            props.push(Prop { mesh: k.g.add(neon_loop(c.outer, 0.026)), xf: sign.compose(up), mat: hot.clone() })
+            for h in c.holes { props.push(Prop { mesh: k.g.add(neon_loop(h, 0.02)), xf: sign.compose(up), mat: hot.clone() }) }
+        }
+    }
+    // dark glazed tiles
+    let tile = k.g.add(slab3(v(-0.735, -0.335, -0.06), v(0.735, 0.335, 0.06), 0.035))
+    let n = bloodshot.Noise { seed: 77u32 }
+    for row in 0..24 { for col in 0..8 {
+        let i = (row * 8 + col).to_u32()
+        let shift = if row % 2 == 0 { 0.0f32 } else { 0.75f32 }
+        let t = 0.75 + 0.5 * n.hash1(i)
+        let xf = id.yaw(0.03 * (n.hash1(i + 800u32) - 0.5)).pitch(0.04 * (n.hash1(i + 1200u32) - 0.5))
+        props.push(Prop { mesh: tile, xf: bloodshot.Transform3D { origin: v(-5.6 + 1.5 * col.to_f32() + shift, -6.4 + 0.7 * row.to_f32(), WALL_Z - 0.06), ..xf }, mat: bloodshot.Material3D {
+            albedo: v(0.115 * t, 0.06 * t, 0.23 * t), roughness: 0.2, clearcoat: 0.8, coat_roughness: 0.08
+        } })
+    } }
+    let grout = k.g.add(slab3(v(-9.0, -9.0, -0.3), v(9.0, 12.0, 0.0), 0.02))
+    props.push(Prop { mesh: grout, xf: moved(0.0, 0.0, WALL_Z - 0.06), mat: bloodshot.Material3D { albedo: v(0.014, 0.009, 0.03), roughness: 0.8 } })
+    // shelf: smoked slab, chrome lip, cyan tube under it
+    let top = at_px(0.0, 226.0, SHELF_Z).y
+    let shelf = k.g.add(slab3(v(-3.72, top - 0.16, WALL_Z - 0.02), v(3.72, top, -1.05), 0.03))
+    props.push(Prop { mesh: shelf, xf: id, mat: bloodshot.Material3D { albedo: v(0.03, 0.02, 0.06), roughness: 0.12, clearcoat: 1.0, coat_roughness: 0.04 } })
+    let trim = k.g.add(slab3(v(-3.74, top - 0.15, -1.07), v(3.74, top - 0.02, -1.02), 0.02))
+    props.push(Prop { mesh: trim, xf: id, mat: chrome() })
+    let bar = k.g.add(capsule(0.045, 3.55))
+    props.push(Prop { mesh: bar, xf: moved(0.0, top - 0.24, -1.15), mat: neon(0.25, 1.9, 2.4) })
+    // counter, chrome edge, pink tube, dark front
+    let slab = k.g.add(slab3(v(-8.0, COUNTER_Y - 0.12, WALL_Z - 0.05), v(8.0, COUNTER_Y, FRONT_Z + 0.06), 0.04))
+    props.push(Prop { mesh: slab, xf: id, mat: bloodshot.Material3D { albedo: v(0.11, 0.06, 0.2), roughness: 0.12, clearcoat: 1.0, coat_roughness: 0.05 } })
+    let edge = k.g.add(slab3(v(-8.0, COUNTER_Y - 0.11, FRONT_Z + 0.05), v(8.0, COUNTER_Y - 0.01, FRONT_Z + 0.09), 0.02))
+    props.push(Prop { mesh: edge, xf: id, mat: chrome() })
+    let front = k.g.add(slab3(v(-8.0, -9.5, 0.0), v(8.0, COUNTER_Y - 0.1, FRONT_Z), 0.03))
+    props.push(Prop { mesh: front, xf: id, mat: bloodshot.Material3D { albedo: v(0.13, 0.05, 0.22), roughness: 0.3, clearcoat: 0.5, coat_roughness: 0.15 } })
+    let jar = k.g.add(jar_mesh())
+    props.push(Prop { mesh: jar, xf: id, mat: glass_of(v(0.03, 0.01, 0.008)) })
+}
+
+pub fn midnight_light(mut stage: bloodshot.Stage, r: Set3) {
+    stage.scene3d.begin(lens(), bloodshot.Trace3D {
+        spp: 256u32, bounces: 12u32, sample_key: .Some(7u64), denoise_passes: 2u32, coverage_filter: 0.6
+        environment: v(0.02, 0.016, 0.045), exposure: 1.25, shift_y: 0.0 - EYE_Y / 14.8, firefly_limit: 5.0
+    })
+    dress(mut stage.scene3d, r)
+    // pink spill from the sign side, cyan from the street, violet ahead
+    stage.scene3d.studio_light(r.panel, v(-9.0, 7.0, 8.0), v(3.0, 0.0, 4.0), v(0.0, 8.0, 0.0), v(2.4, 0.5, 1.6))
+    stage.scene3d.studio_light(r.panel, v(9.0, 1.0, 7.0), v(3.0, 0.0, -4.0), v(0.0, 10.0, 0.0), v(0.25, 1.1, 1.9))
+    stage.scene3d.studio_light(r.panel, v(0.0, 8.0, 30.0), v(22.0, 0.0, 0.0), v(0.0, 16.0, 0.0), v(0.26, 0.2, 0.42))
+    stage.scene3d.set_light_specular(0.0)
+    // washes on the wall behind the jar, so it stands clear of the dark
+    stage.scene3d.studio_light(r.panel, v(-3.3, 1.2, -1.6), v(0.0, 0.0, 0.25), v(0.0, 13.0, 0.0), v(6.0, 0.9, 4.6))
+    stage.scene3d.set_light_specular(0.3)
+    stage.scene3d.studio_light(r.panel, v(3.3, 1.2, -1.6), v(0.0, 0.0, 0.25), v(0.0, 13.0, 0.0), v(0.6, 4.2, 7.0))
+    stage.scene3d.set_light_specular(0.3)
+    stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { bloom_threshold: 1.05, bloom_intensity: 0.26, bloom_radius_px: 34.0, star_intensity: 0.0, vignette: 0.16, log_contrast: 1.2 })
+}

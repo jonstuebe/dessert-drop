@@ -1,0 +1,245 @@
+/// Flat outlines: text, icons and card shapes. Solid looks extrude them, paper stacks them and
+/// the riso press rasterises them.
+namespace bloodshot.concepts
+
+pub struct Cut { pub outer: Vec<bloodshot.Point2>, pub holes: Vec<Vec<bloodshot.Point2>> }
+
+pub fn solid(move pts: Vec<bloodshot.Point2>) -> Cut { Cut { outer: move pts, holes: [] } }
+
+pub fn round_cut(cx: f32, cy: f32, rx: f32, ry: f32, n: u64) -> Cut {
+    let pts: Vec<bloodshot.Point2> = []
+    for i in 0..n {
+        let a = std.f32.TAU * i.to_f32() / n.to_f32()
+        pts.push(bloodshot.pt2(cx + rx * std.f32.cos(a), cy + ry * std.f32.sin(a)))
+    }
+    solid(move pts)
+}
+
+/// Rounded box centred on (cx, cy), turned by `turn` radians.
+pub fn box_cut(cx: f32, cy: f32, w: f32, h: f32, r: f32, turn: f32) -> Cut {
+    let c = std.f32.cos(turn)
+    let s = std.f32.sin(turn)
+    let pts: Vec<bloodshot.Point2> = []
+    for q in bloodshot.rounded_rect_pts(w, h, r, 10) {
+        pts.push(bloodshot.pt2(cx + q.x * c - q.y * s, cy + q.x * s + q.y * c))
+    }
+    solid(move pts)
+}
+
+/// Star or burst: `n` points between radii `a` and `b`.
+pub fn star_cut(cx: f32, cy: f32, a: f32, b: f32, n: u64, turn: f32) -> Cut {
+    let pts: Vec<bloodshot.Point2> = []
+    for i in 0..n * 2 {
+        let t = turn + std.f32.PI * i.to_f32() / n.to_f32()
+        let r = if i % 2 == 0 { a } else { b }
+        pts.push(bloodshot.pt2(cx + r * std.f32.cos(t), cy + r * std.f32.sin(t)))
+    }
+    solid(move pts)
+}
+
+/// Circle with `n` scallops of depth `amp`.
+pub fn scallop_cut(cx: f32, cy: f32, r: f32, amp: f32, n: u64) -> Cut {
+    let pts: Vec<bloodshot.Point2> = []
+    let m = n * 12
+    for i in 0..m {
+        let t = std.f32.TAU * i.to_f32() / m.to_f32()
+        let w = r - amp + amp * std.f32.abs(std.f32.sin(t * n.to_f32() * 0.5)) 
+        pts.push(bloodshot.pt2(cx + w * std.f32.cos(t), cy + w * std.f32.sin(t)))
+    }
+    solid(move pts)
+}
+
+pub fn poly_cut(xy: [f32]) -> Cut {
+    let pts: Vec<bloodshot.Point2> = []
+    for i in 0..xy.len / 2 { pts.push(bloodshot.pt2(xy[i * 2], xy[i * 2 + 1])) }
+    solid(move pts)
+}
+
+pub fn ring_area(p: [bloodshot.Point2]) -> f32 {
+    let s = 0.0f32
+    for i in 0..p.len {
+        let a = p[i]
+        let b = p[(i + 1) % p.len]
+        s += a.x * b.y - b.x * a.y
+    }
+    s * 0.5
+}
+
+pub fn in_ring(p: [bloodshot.Point2], x: f32, y: f32) -> bool {
+    let hit = false
+    let j = p.len - 1
+    for i in 0..p.len {
+        let a = p[i]
+        let b = p[j]
+        if (a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x { hit = !hit }
+        j = i
+    }
+    hit
+}
+
+/// Which face to set text in.
+@derive(Copy, Eq)
+pub enum Face { Title, Ui }
+
+priv fn glyph(f: Face, c: u8) -> Glyph { if f == Face.Title { title_glyph(c) } else { ui_glyph(c) } }
+
+pub fn text_width(s: str, f: Face, em: f32, track: f32) -> f32 {
+    let w = 0.0f32
+    for i in 0..s.len() { w += (glyph(f, s.byte(i)).advance + track) * em }
+    w - track * em
+}
+
+/// Text outlines centred on x = 0 with the baseline at y = 0.
+pub fn text_cuts(s: str, f: Face, em: f32, track: f32) -> Vec<Cut> {
+    let out: Vec<Cut> = []
+    let x = 0.0 - text_width(s, f, em, track) * 0.5
+    for i in 0..s.len() {
+        let g = glyph(f, s.byte(i))
+        let first = out.len()
+        let sign = 0.0f32
+        for c in g.contours {
+            let pts: Vec<bloodshot.Point2> = []
+            for j in 0..c.len() / 2 { pts.push(bloodshot.pt2(x + c[j * 2] * em, c[j * 2 + 1] * em)) }
+            let area = ring_area(pts)
+            if sign == 0.0 { sign = area }
+            if area * sign > 0.0 {
+                out.push(solid(move pts))
+            } else {
+                // a counter belongs to the outline around it
+                let home = first
+                for q in first..out.len() { if in_ring(out[q].outer, pts[0].x, pts[0].y) { home = q } }
+                out[home].holes.push(move pts)
+            }
+        }
+        x += (g.advance + track) * em
+    }
+    out
+}
+
+/// Move, turn and scale a set of cuts.
+pub fn shift_cuts(cuts: [Cut], dx: f32, dy: f32, turn: f32, s: f32) -> Vec<Cut> {
+    let c = std.f32.cos(turn) * s
+    let n = std.f32.sin(turn) * s
+    let out: Vec<Cut> = []
+    for q in cuts {
+        let holes: Vec<Vec<bloodshot.Point2>> = []
+        for h in q.holes { holes.push([bloodshot.pt2(dx + p.x * c - p.y * n, dy + p.x * n + p.y * c) for p in h]) }
+        out.push(Cut { outer: [bloodshot.pt2(dx + p.x * c - p.y * n, dy + p.x * n + p.y * c) for p in q.outer], holes: move holes })
+    }
+    out
+}
+
+priv fn seg_dist(ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) -> f32 {
+    let dx = bx - ax
+    let dy = by - ay
+    let l = dx * dx + dy * dy
+    let t = if l > 0.0 { std.f32.clamp(((x - ax) * dx + (y - ay) * dy) / l, 0.0, 1.0) } else { 0.0 }
+    let ex = x - ax - t * dx
+    let ey = y - ay - t * dy
+    std.f32.sqrt(ex * ex + ey * ey)
+}
+
+/// One merged outline `d` outside a set of cuts, with counters filled in. Traced from a distance
+/// field, so it never crosses itself.
+pub fn halo(cuts: [Cut], d: f32, cell: f32) -> Vec<Cut> {
+    let x0 = 1.0e9f32
+    let y0 = 1.0e9f32
+    let x1 = -1.0e9f32
+    let y1 = -1.0e9f32
+    for c in cuts { for p in c.outer {
+        x0 = std.f32.min(x0, p.x)
+        y0 = std.f32.min(y0, p.y)
+        x1 = std.f32.max(x1, p.x)
+        y1 = std.f32.max(y1, p.y)
+    } }
+    x0 -= d + 2.0 * cell
+    y0 -= d + 2.0 * cell
+    let w = ((x1 - x0 + d) / cell).to_u64() + 4
+    let h = ((y1 - y0 + d) / cell).to_u64() + 4
+    let field = Vec.filled<f32>(w * h, 1.0e9f32)
+    for c in cuts {
+        for j in 0..h { for i in 0..w {
+            let x = x0 + i.to_f32() * cell
+            let y = y0 + j.to_f32() * cell
+            let best = field[j * w + i]
+            if best < 0.0 { continue }
+            let n = c.outer.len()
+            for q in 0..n {
+                let a = c.outer[q]
+                let b = c.outer[(q + 1) % n]
+                best = std.f32.min(best, seg_dist(a.x, a.y, b.x, b.y, x, y))
+            }
+            if in_ring(c.outer, x, y) { best = 0.0 - best }
+            field[j * w + i] = best
+        } }
+    }
+    trace(field, w, h, x0, y0, cell, d)
+}
+
+/// Marching squares. Keeps outer loops only and drops specks.
+priv fn trace(field: [f32], w: u64, h: u64, x0: f32, y0: f32, cell: f32, level: f32) -> Vec<Cut> {
+    let next: Map<u64, u64> = Map.new<u64, u64>()
+    let spot: Map<u64, bloodshot.Point2> = Map.new<u64, bloodshot.Point2>()
+    for j in 0..h - 1 { for i in 0..w - 1 {
+        let a = field[j * w + i] - level
+        let b = field[j * w + i + 1] - level
+        let c = field[(j + 1) * w + i + 1] - level
+        let d = field[(j + 1) * w + i] - level
+        let k = (if a < 0.0 { 1u64 } else { 0u64 }) + (if b < 0.0 { 2u64 } else { 0u64 }) + (if c < 0.0 { 4u64 } else { 0u64 }) + (if d < 0.0 { 8u64 } else { 0u64 })
+        if k == 0 || k == 15 { continue }
+        let bottom = (j * w + i) * 2
+        let top = ((j + 1) * w + i) * 2
+        let left = (j * w + i) * 2 + 1
+        let right = (j * w + i + 1) * 2 + 1
+        let px = x0 + i.to_f32() * cell
+        let py = y0 + j.to_f32() * cell
+        if (a < 0.0) != (b < 0.0) { spot.insert(bottom, bloodshot.pt2(px + cell * a / (a - b), py)) }
+        if (d < 0.0) != (c < 0.0) { spot.insert(top, bloodshot.pt2(px + cell * d / (d - c), py + cell)) }
+        if (a < 0.0) != (d < 0.0) { spot.insert(left, bloodshot.pt2(px, py + cell * a / (a - d))) }
+        if (b < 0.0) != (c < 0.0) { spot.insert(right, bloodshot.pt2(px + cell, py + cell * b / (b - c))) }
+        // inside stays on the left of each step
+        match k {
+            1 => next.insert(bottom, left)
+            2 => next.insert(right, bottom)
+            3 => next.insert(right, left)
+            4 => next.insert(top, right)
+            5 => { next.insert(bottom, left); next.insert(top, right) }
+            6 => next.insert(top, bottom)
+            7 => next.insert(top, left)
+            8 => next.insert(left, top)
+            9 => next.insert(bottom, top)
+            10 => { next.insert(right, bottom); next.insert(left, top) }
+            11 => next.insert(right, top)
+            12 => next.insert(left, right)
+            13 => next.insert(bottom, right)
+            _ => next.insert(left, bottom)
+        }
+    } }
+    let out: Vec<Cut> = []
+    let seen: Set<u64> = Set.new<u64>()
+    for start in next.keys_view() {
+        if seen.contains(start) { continue }
+        let loop_pts: Vec<bloodshot.Point2> = []
+        let at = start
+        while !seen.contains(at) {
+            let _ = seen.insert(at)
+            if spot.get_cloned(at) is .Some(p) { loop_pts.push(p) }
+            match next.get_cloned(at) { .Some(n) => { at = n }, .None => break }
+        }
+        let area = ring_area(loop_pts)
+        if area > 60.0 * cell * cell { out.push(solid(move loop_pts)) }
+    }
+    out
+}
+
+/// Extrude cuts into one mesh from z = 0 to `depth`, with a rounded front edge.
+pub fn slab_of(cuts: [Cut], depth: f32, bevel: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for c in cuts {
+        let e = bloodshot.Mesh3D.extrude_polygon(c.outer, c.holes, bloodshot.ExtrudeOptions {
+            depth, bevel, bevel_segments: 5u32, centered: false
+        })
+        m.push_mesh(e, bloodshot.Transform3D {})
+    }
+    m
+}
