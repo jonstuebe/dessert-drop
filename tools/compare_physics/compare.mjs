@@ -2,12 +2,12 @@
 // Plays the same drops in Godot (headless) and in blood/physics (wasm) and compares them.
 //
 //   tools/compare_physics/build.sh /tmp/sim.wasm
-//   node tools/compare_physics/compare.mjs /tmp/sim.wasm            # both engines
-//   node tools/compare_physics/compare.mjs /tmp/sim.wasm --bench    # wasm step times only
+//   node tools/compare_physics/compare.mjs /tmp/sim.wasm --project DIR   # both engines
+//   node tools/compare_physics/compare.mjs /tmp/sim.wasm --bench         # wasm step times only
 //
-// The Godot half needs `godot` 4.7 on PATH and an imported project (`godot --headless --import`
-// writes .godot/). It runs in several Godot processes at once, to finish in about a minute.
-// Pass --project DIR to use another checkout of the Godot game, --keep to keep Godot's output.
+// The Godot half needs `godot` 4.7 on PATH, and in DIR a checkout from before the Godot game was
+// removed from this repository, imported with `godot --headless --path DIR --import`. It runs in
+// several Godot processes at once, to finish in about a minute. --keep keeps Godot's output.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
-const root = flag("--project") ?? resolve(here, "../..");
+const root = flag("--project");
 const FLOOR = 1264;
 
 // ---------- blood ----------

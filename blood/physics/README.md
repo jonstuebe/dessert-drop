@@ -64,10 +64,11 @@ The tier list (sizes, friction, bounce) is `TIERS` in that script.
 cd blood && blood test && blood check && blood lint
 tools/compare_physics/build.sh /tmp/sim.wasm
 node tools/compare_physics/compare.mjs /tmp/sim.wasm --bench   # wasm = native, and step times
-node tools/compare_physics/compare.mjs /tmp/sim.wasm           # against Godot as well
+node tools/compare_physics/compare.mjs /tmp/sim.wasm --project DIR   # against Godot as well
 ```
 
-The last one needs `godot` 4.7 and an imported project; `--project DIR` points at another copy.
+The last one needs `godot` 4.7 and, in DIR, an imported checkout from before the Godot game was
+removed.
 `blood lint` advises against `Copy` on four structs over 64 bytes (`Contact`,
 `Joint`, `Pair`, `Rigid`); they are copied on purpose.
 
