@@ -5,6 +5,7 @@ namespace bloodshot.concepts
 
 /// Where a dessert model stands while it is drawn: the middle of the jar, seen slightly from above.
 const BODY_Y: f32 = 860.0
+const JAR_MID: f32 = -1.2
 /// Scene width of one 720 px repeat, measured on the wall.
 const REPEAT: f32 = 7.632
 
@@ -21,6 +22,8 @@ pub struct ArtSet {
     pub shots: Vec<Shot>
     pub groups: Vec<Vec<Prop>>
     pub panel: bloodshot.MeshId
+    /// How much of the frontal fill light shows in reflections. Brass needs it; on chocolate it is a grey box.
+    pub gleam: f32
 }
 
 impl bloodshot.Painter for ArtSet {
@@ -60,17 +63,17 @@ priv fn shoot(mut stage: bloodshot.Stage, r: ArtSet, shot: Shot) {
             for p in r.groups[group] { stage.scene3d.instance(p.mesh, leaned(p.xf, ax, ay), p.mat) }
             let sheet = bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), emission: v(glow, glow, glow) }
             stage.scene3d.instance(r.panel, bloodshot.Transform3D { x: v(20.0, 0.0, 0.0), y: v(0.0, 20.0, 0.0), z: v(0.0, 0.0, 1.0), origin: v(0.0, 0.0, WALL_Z) }, sheet)
-            sky(mut stage, r.panel, 0.0, 0.0)
+            sky(mut stage, r.panel, 0.0, 0.0, 0.0, JAR_MID, 0.0)
         }
         .Lit { group, turn } => {
-            stage.scene3d.begin(cam, bloodshot.Trace3D { environment: v(0.24, 0.26, 0.24), ..plain })
+            stage.scene3d.begin(cam, bloodshot.Trace3D { environment: v(0.19, 0.21, 0.19), ..plain })
             for p in r.groups[group] { stage.scene3d.instance(p.mesh, leaned(p.xf, ax, ay), p.mat) }
-            sky(mut stage, r.panel, turn, 0.9)
+            sky(mut stage, r.panel, turn, 0.9, cx, cy, r.gleam)
         }
         .Room(group) => {
             stage.scene3d.begin(cam, bloodshot.Trace3D { environment: v(0.13, 0.14, 0.15), ..plain })
             for p in r.groups[group] { stage.scene3d.instance(p.mesh, leaned(p.xf, ax, ay), p.mat) }
-            sky(mut stage, r.panel, 0.0, 0.5)
+            sky(mut stage, r.panel, 0.0, 0.5, 0.0, JAR_MID, 0.0)
         }
     }
     stage.set_cinema_grade(bare)
@@ -89,16 +92,21 @@ priv fn swing(p: bloodshot.V3, turn: f32, centre: f32) -> bloodshot.V3 {
     v(p.x * c - y * s, centre + p.x * s + y * c, p.z)
 }
 
+/// Where a lamp at `p` from the subject goes when the subject is at (x, y).
+priv fn around(p: bloodshot.V3, turn: f32, x: f32, y: f32) -> bloodshot.V3 {
+    let q = swing(p, turn, 0.0)
+    v(q.x + x, q.y + y, q.z)
+}
+
 /// The patisserie's lights: low sun from the upper left, a tall window, a warm kicker and soft fill.
-/// `sun` is its radius in degrees, 0 for none. Turning them instead of the dessert keeps its outline the same in every frame.
-priv fn sky(mut stage: bloodshot.Stage, panel: bloodshot.MeshId, turn: f32, sun: f32) {
-    let mid = (740.0 - BODY_Y) * 0.01
+/// They are arranged around (x, y). `sun` is its radius in degrees, 0 for none. Turning them instead of the dessert keeps its outline the same in every frame.
+priv fn sky(mut stage: bloodshot.Stage, panel: bloodshot.MeshId, turn: f32, sun: f32, x: f32, mid: f32, gleam: f32) {
     if sun > 0.0 { stage.scene3d.directional(panel, swing(v(0.62, -0.62, -0.72), turn, 0.0), sun, v(8.6, 6.8, 4.6)) }
-    stage.scene3d.studio_light(panel, swing(v(-10.0, 5.0, 16.0), turn, mid), swing(v(4.2, 0.0, 5.0), turn, 0.0), swing(v(0.0, 9.0, 0.0), turn, 0.0), v(3.2, 3.3, 3.5))
-    stage.scene3d.studio_light(panel, swing(v(10.0, 2.0, 8.0), turn, mid), swing(v(2.0, 0.0, -4.0), turn, 0.0), swing(v(0.0, 10.0, 0.0), turn, 0.0), v(1.0, 0.86, 0.7))
-    stage.scene3d.studio_light(panel, swing(v(0.0, 10.0, 30.0), turn, mid), swing(v(26.0, 0.0, 0.0), turn, 0.0), swing(v(0.0, 20.0, 0.0), turn, 0.0), v(1.25, 1.25, 1.3))
-    stage.scene3d.set_light_specular(0.0)
-    stage.scene3d.studio_light(panel, swing(v(0.0, -4.0, 14.0), turn, mid), swing(v(10.0, 0.0, 0.0), turn, 0.0), swing(v(0.0, 3.0, 0.0), turn, 0.0), v(2.2, 2.1, 1.9))
+    stage.scene3d.studio_light(panel, around(v(-10.0, 5.0 + 1.2, 16.0), turn, x, mid), swing(v(4.2, 0.0, 5.0), turn, 0.0), swing(v(0.0, 9.0, 0.0), turn, 0.0), v(3.2, 3.3, 3.5))
+    stage.scene3d.studio_light(panel, around(v(10.0, 2.0 + 1.2, 8.0), turn, x, mid), swing(v(2.0, 0.0, -4.0), turn, 0.0), swing(v(0.0, 10.0, 0.0), turn, 0.0), v(1.0, 0.86, 0.7))
+    stage.scene3d.studio_light(panel, around(v(0.0, 10.0 + 1.2, 30.0), turn, x, mid), swing(v(26.0, 0.0, 0.0), turn, 0.0), swing(v(0.0, 20.0, 0.0), turn, 0.0), v(1.25, 1.25, 1.3))
+    stage.scene3d.set_light_specular(gleam)
+    stage.scene3d.studio_light(panel, around(v(0.0, -4.0 + 1.2, 14.0), turn, x, mid), swing(v(10.0, 0.0, 0.0), turn, 0.0), swing(v(0.0, 3.0, 0.0), turn, 0.0), v(2.2, 2.1, 1.9))
     stage.scene3d.set_light_specular(0.0)
 }
 
@@ -134,7 +142,7 @@ priv fn room(mut k: Kitchen, mut props: Vec<Prop>, stone: bloodshot.Material3D) 
     let bar = k.g.add(slab3(v(-0.16, -16.0, -0.1), v(0.16, 20.0, 0.1), 0.03))
     let pier = k.g.add(slab3(v(-0.9, -16.0, -0.1), v(0.9, 20.0, 0.1), 0.03))
     for i in 0..9 {
-        let x = -25.07 + REPEAT / 3.0 * (i.to_f32() - 1.0)
+        let x = -25.6 + REPEAT / 3.0 * (i.to_f32() - 1.0)
         props.push(Prop { mesh: if i % 3 == 2 { pier } else { bar }, xf: moved(x, 17.47, 20.0), mat: frame.clone() })
     }
     let rung = k.g.add(slab3(v(-32.0, -0.16, -0.1), v(-6.0, 0.16, 0.1), 0.03))
@@ -186,19 +194,21 @@ priv fn button(mut out: Vec<Part>, mut k: Kitchen, x: f32, rim: Role) {
 
 /// Drip lengths of the game-over icing, in pixels, left to right.
 priv fn icing_cut() -> Cut {
-    let drops = [97.0f32, 83.0, 100.0, 81.0, 109.0, 91.0, 101.0, 87.0, 115.0]
+    let drops = [99.0f32, 91.0, 109.0, 81.0, 101.0, 87.0, 115.0, 97.0, 83.0, 105.0]
     let p: Vec<bloodshot.Point2> = []
     // rounded top corners, anticlockwise from the lower right
-    for i in 0..9 {
-        let x = 540.0 - 54.0 * i.to_f32()
-        let low = 8.0 + drops[8 - i]
+    for i in 0..10 {
+        let x = 540.0 - 510.0 / 9.0 * i.to_f32()
+        let low = 8.0 + drops[9 - i]
         for j in 0..13 {
             let a = std.f32.PI * j.to_f32() / 12.0
             p.push(icing_at(x - 15.0 + 15.0 * std.f32.cos(a), low + 15.0 * std.f32.sin(a)))
         }
-        for j in 1..12 {
+        // no gap after the last drip: both ends finish on one
+        let steps: u64 = if i < 9 { 12u64 } else { 1u64 }
+        for j in 1..steps {
             let a = std.f32.PI * j.to_f32() / 12.0
-            p.push(icing_at(x - 42.0 + 12.0 * std.f32.cos(a), 84.0 - 12.0 * std.f32.sin(a)))
+            p.push(icing_at(x - 43.33 + 13.33 * std.f32.cos(a), 84.0 - 13.33 * std.f32.sin(a)))
         }
     }
     for j in 0..13 { let a = std.f32.PI * 0.5 * j.to_f32() / 12.0; p.push(icing_at(44.0 - 44.0 * std.f32.cos(a), 44.0 - 44.0 * std.f32.sin(a))) }
@@ -239,11 +249,26 @@ priv fn bit(mut k: Kitchen, i: u64) -> Prop {
     }
 }
 
-priv fn stretch(k: f32) -> f32 { std.f32.ceil(k) }
+/// Materials for pictures lit on their own. Polished metal would only mirror an empty room, so gold
+/// keeps some colour of its own, and chocolate is darker because no pile shades it.
+priv fn studio(r: Role, crumb: bloodshot.Map3D) -> bloodshot.Material3D {
+    match r {
+        .Gold | .CardRim | .PlateTrim => bloodshot.Material3D { albedo: v(0.92, 0.52, 0.13), metallic: 0.9, roughness: 0.24 }
+        .Choc => paint(74u8, 37u8, 20u8, 0.32, 0.7)
+        .Pill => paint(12u8, 28u8, 23u8, 0.45, 0.3)
+        .PerkPop | .PerkSweep | .PerkUp | .Badge | .Coin => {
+            // the lamps are closer here than on the counter in the full scene
+            let m = pastry(r, crumb)
+            bloodshot.Material3D { albedo: m.albedo.mul(0.62), ..m }
+        }
+        _ => pastry(r, crumb)
+    }
+}
 
-/// Box for a dessert: today's width and height with room for soft edges, centred on the body.
-pub fn cell_w(t: u64) -> f32 { stretch(body_w(t)) + 14.0 }
-pub fn cell_h(t: u64) -> f32 { stretch(body_h(t)) + 14.0 }
+/// Box for a dessert, centred on the body like the shapes it collides with: how far today's outline
+/// reaches from the centre each way, and 7 px of air.
+pub fn cell_w(t: u64) -> f32 { 14.0 + 2.0 * [34.0f32, 41.0, 57.0, 69.0, 66.0, 96.0, 122.0, 165.0, 168.0][t] }
+pub fn cell_h(t: u64) -> f32 { 14.0 + 2.0 * [15.0f32, 42.0, 58.0, 50.0, 92.0, 96.0, 122.0, 135.0, 220.0][t] }
 
 /// Assets: 1-9 desserts, 10 room, 11 shelf, 12 jar, 13 logo, 14 score card, 15 plate, 16 coin,
 /// 17 coin pill, 18 help, 19-21 perks, 22 icing, 23-27 particles.
@@ -324,7 +349,7 @@ pub fn art_film(asset: u64, turns: u64) -> bloodshot.Scene<ArtSet> fails { blood
             19 => { button(mut parts, mut k, 356.0, .PerkPop); box = (308.0, 1344.0, 104.0, 104.0) }
             20 => { button(mut parts, mut k, 460.0, .PerkSweep); box = (412.0, 1344.0, 104.0, 104.0) }
             21 => { button(mut parts, mut k, 564.0, .PerkUp); box = (516.0, 1344.0, 104.0, 104.0) }
-            22 => { tag(mut parts, mut k, [icing_cut()], .Pink, 360.0, BODY_Y, 0.0, 0.16, 0.075); box = (90.0, BODY_Y - 75.0, 540.0, 150.0) }
+            22 => { tag(mut parts, mut k, [icing_cut()], .Pink, 360.0, BODY_Y, 0.0, 0.3, 0.115); box = (90.0, BODY_Y - 75.0, 540.0, 150.0) }
             _ => {
                 props.push(bit(mut k, asset - 23))
                 box = (360.0 - 14.0, BODY_Y - 16.0, 28.0, 32.0)
@@ -333,17 +358,18 @@ pub fn art_film(asset: u64, turns: u64) -> bloodshot.Scene<ArtSet> fails { blood
         shots = [Shot.Lit { group: 0, turn: 0.0 }, Shot.Cover { group: 0 }]
     }
     if groups.len() == 0 {
-        wear(mut props, parts) { r => pastry(r, crumb) }
+        wear(mut props, parts) { r => studio(r, crumb) }
         groups.push(move props)
     }
     let (x, y, w, h) = box
     let panel = k.panel
+    let gleam: f32 = if asset == 8 || asset == 9 || asset == 14 || asset == 15 { 0.55f32 } else { 0.0f32 }
     let seq = bloodshot.Seq.new()
     let _ = seq.beat("Art")
     seq.seek(bloodshot.ms(1000))
     let spec = bloodshot.CanvasSpec { width_px: bloodshot.EvenPx(1080u32), height_px: bloodshot.EvenPx(1080u32), scale: .Retina2x, deep: true, ..bloodshot.CanvasSpec.hd1080p60() }
     bloodshot.Scene<ArtSet> {
-        title: "Dessert Drop art", duration_ns: bloodshot.ms(1000), rig: ArtSet { x, y, w, h, shots: move shots, groups: move groups, panel }
+        title: "Dessert Drop art", duration_ns: bloodshot.ms(1000), rig: ArtSet { x, y, w, h, shots: move shots, groups: move groups, panel, gleam }
         geometry: move k.g, spec, tl: seq.compile_timeline()?, audio: []
     }
 }
