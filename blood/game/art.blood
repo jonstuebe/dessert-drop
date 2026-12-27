@@ -1,0 +1,66 @@
+namespace game
+
+/// One picture. `file` is an SVG in assets/art; `w` and `h` are its viewBox size.
+pub struct Art { pub file: str, pub w: f32, pub h: f32 }
+
+/// Every picture the game draws. This is the only place that names art files: to swap in another
+/// style, change the rows (keeping their order) and the viewBox sizes.
+pub fn art(id: u32) -> Art {
+    match id {
+        0 => Art { file: "d0_sprinkle", w: 98.0, h: 53.0 },
+        1 => Art { file: "d1_chip", w: 80.0, h: 80.0 },
+        2 => Art { file: "d2_cookie", w: 80.0, h: 80.0 },
+        3 => Art { file: "d3_macaron", w: 83.0, h: 65.0 },
+        4 => Art { file: "d4_cupcake", w: 69.5, h: 78.5 },
+        5 => Art { file: "d5_donut", w: 80.0, h: 80.0 },
+        6 => Art { file: "d6_pie", w: 80.0, h: 80.0 },
+        7 => Art { file: "d7_cake", w: 83.0, h: 65.0 },
+        8 => Art { file: "d8_wedding", w: 68.0, h: 80.0 },
+        9 => Art { file: "bg_wall", w: 720.0, h: 1480.0 },
+        10 => Art { file: "counter", w: 720.0, h: 310.0 },
+        11 => Art { file: "prop_plant", w: 140.0, h: 230.0 },
+        12 => Art { file: "prop_crock", w: 140.0, h: 250.0 },
+        13 => Art { file: "jar_back", w: 640.0, h: 940.0 },
+        14 => Art { file: "jar_front", w: 640.0, h: 940.0 },
+        15 => Art { file: "shelf", w: 700.0, h: 64.0 },
+        16 => Art { file: "plate", w: 80.0, h: 80.0 },
+        17 => Art { file: "coin", w: 72.0, h: 72.0 },
+        18 => Art { file: "perk_pop", w: 72.0, h: 72.0 },
+        19 => Art { file: "perk_sweep", w: 72.0, h: 72.0 },
+        20 => Art { file: "perk_upgrade", w: 72.0, h: 72.0 },
+        21 => Art { file: "icing", w: 540.0, h: 150.0 },
+        22 => Art { file: "rays", w: 200.0, h: 200.0 },
+        23 => Art { file: "fx_puff", w: 64.0, h: 64.0 },
+        24 => Art { file: "fx_sprinkle", w: 12.0, h: 30.0 },
+        25 => Art { file: "fx_star", w: 40.0, h: 40.0 },
+        26 => Art { file: "fx_crumb", w: 24.0, h: 24.0 },
+        27 => Art { file: "fx_shard", w: 24.0, h: 24.0 },
+        28 => Art { file: "fx_drop", w: 24.0, h: 24.0 },
+        29 => Art { file: "fx_petal", w: 24.0, h: 30.0 },
+        _ => Art { file: "ui_share", w: 40.0, h: 48.0 },
+    }
+}
+
+pub const ART_COUNT: u32 = 31
+
+pub const BG_WALL: u32 = 9
+pub const COUNTER: u32 = 10
+pub const PROP_PLANT: u32 = 11
+pub const PROP_CROCK: u32 = 12
+pub const JAR_BACK: u32 = 13
+pub const JAR_FRONT: u32 = 14
+pub const SHELF: u32 = 15
+pub const PLATE: u32 = 16
+pub const COIN: u32 = 17
+/// The perk icons follow each other in `Perk` order.
+pub const PERK_ICONS: u32 = 18
+pub const ICING: u32 = 21
+pub const RAYS: u32 = 22
+pub const FX_PUFF: u32 = 23
+pub const FX_SPRINKLE: u32 = 24
+pub const FX_STAR: u32 = 25
+pub const FX_CRUMB: u32 = 26
+pub const FX_SHARD: u32 = 27
+pub const FX_DROP: u32 = 28
+pub const FX_PETAL: u32 = 29
+pub const UI_SHARE: u32 = 30

@@ -1,0 +1,95 @@
+namespace game
+
+pub const TOP: u64 = 8
+pub const TIERS: u64 = 9
+/// Radius the dessert art is drawn at, in its own units.
+pub const ART_R: f32 = 30.0
+
+pub fn tier_name(t: u64) -> str {
+    match t {
+        0 => "Sprinkle",
+        1 => "Chocolate chip",
+        2 => "Cookie",
+        3 => "Macaron",
+        4 => "Cupcake",
+        5 => "Donut",
+        6 => "Cherry pie",
+        7 => "Strawberry cake",
+        _ => "Wedding cake",
+    }
+}
+
+/// The name inside a sentence: "Swept 3 cookies".
+pub fn tier_name_lower(t: u64) -> str {
+    match t {
+        0 => "sprinkle",
+        1 => "chocolate chip",
+        2 => "cookie",
+        3 => "macaron",
+        4 => "cupcake",
+        5 => "donut",
+        6 => "cherry pie",
+        7 => "strawberry cake",
+        _ => "wedding cake",
+    }
+}
+
+pub fn tier_emoji(t: u64) -> str {
+    match t {
+        0 => "✨",
+        1 => "🍫",
+        2 => "🍪",
+        3 => "🟣",
+        4 => "🧁",
+        5 => "🍩",
+        6 => "🥧",
+        7 => "🍰",
+        _ => "🎂",
+    }
+}
+
+pub fn tier_tone(t: u64) -> Color {
+    match t {
+        0 => hex(0xFF8FB1),
+        1 => hex(0x96572F),
+        2 => hex(0xE8B063),
+        3 => hex(0xCBB5F7),
+        4 => hex(0x8ED4F7),
+        5 => hex(0xFF8FB6),
+        6 => hex(0xF0C073),
+        7 => hex(0xB97748),
+        _ => hex(0xFFFFFF),
+    }
+}
+
+pub fn tier_is_circle(t: u64) -> bool { t == 1 || t == 2 || t == 5 || t == 6 }
+
+/// Points for baking a dessert of tier `t`.
+pub fn tier_points(t: u64) -> u64 { (t + 1) * (t + 2) / 2 }
+
+/// Points for two wedding cakes, which leave nothing behind.
+pub const TOP_POINTS: u64 = 100
+
+/// Coins for baking a dessert of tier `t` by merging.
+pub fn tier_coins(t: u64) -> u64 {
+    match t {
+        7 => 2,
+        8 => 5,
+        _ => 0,
+    }
+}
+
+/// The tier a uniform draw `u` in [0, 1) hands the player.
+pub fn drop_tier(u: f64) -> u64 {
+    if u < 0.34 { return 0 }
+    if u < 0.64 { return 1 }
+    if u < 0.86 { return 2 }
+    3
+}
+
+pub fn tier_half_width(t: u64) -> f32 { physics.tier_width(t) / 2.0 }
+
+pub fn tier_half_height(t: u64) -> f32 { physics.tier_height(t) / 2.0 }
+
+/// Half the longer side.
+pub fn tier_reach(t: u64) -> f32 { std.f32.max(tier_half_width(t), tier_half_height(t)) }

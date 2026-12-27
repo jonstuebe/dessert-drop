@@ -1,0 +1,251 @@
+namespace game
+
+/// The state behind the header, ladder, footer, toast, sheet and game-over card. Times are `ui_now`.
+pub struct Hud {
+    pub score_from: u64
+    pub score_at: f64
+    pub coins_shown: u64
+    pub coins_at: f64
+    pub next_at: f64
+    /// When each ladder dessert last hopped.
+    pub ladder_at: [f64; 9]
+    pub refused: Option<Refusal>
+    pub toast: Option<Toast>
+    /// When to greet a new player.
+    pub welcome: Option<f64>
+    pub over_at: f64
+    pub copied_at: f64
+    pub pressed: Option<Button>
+    /// The finger is still on the button it went down on.
+    pub held: bool
+    pub hover: Option<Button>
+    pub sheet: Sheet
+}
+
+pub const LONG_AGO: f64 = -1000.0
+
+/// Where flying coins land.
+pub const COIN_TARGET_X: f32 = 200.0
+pub const COIN_TARGET_Y: f32 = 1376.0
+
+@derive(Copy)
+pub struct Refusal { perk: Perk, at: f64 }
+
+pub struct Toast { art: u32, title: str, sub: str, at: f64 }
+
+pub const TOAST_LIFE: f64 = 3.25
+
+@derive(Copy, Eq)
+pub enum Button { Coins, Help, Perk { perk: Perk }, Cancel, GotIt, Again, Share }
+
+pub fn Hud.new(coins: u64) -> Hud {
+    Hud {
+        score_from: 0, score_at: LONG_AGO, coins_shown: coins, coins_at: LONG_AGO, next_at: 0.0,
+        ladder_at: [LONG_AGO; 9], refused: .None, toast: .None, welcome: .None, over_at: 0.0,
+        copied_at: LONG_AGO, pressed: .None, held: false, hover: .None, sheet: Sheet.new(),
+    }
+}
+
+/// Starts the score counting up from what is on screen, with a bump.
+pub fn Hud.count_from(mut h: Hud, shown: u64, now: f64) {
+    h.score_from = shown
+    h.score_at = now
+}
+
+/// The score on screen, which runs up to the real one.
+pub fn Game.score_shown(g: Game) -> u64 {
+    let from = g.hud.score_from.to_f32()
+    lerp(from, g.score.to_f32(), progress(g.ui_now, g.hud.score_at, 0.35)).to_u64()
+}
+
+/// Brings the coin counter up to date; earned coins wait for the first one to land.
+pub fn Game.show_coins(mut g: Game, bump: bool) {
+    g.hud.coins_shown = g.save.coins
+    if bump { g.hud.coins_at = g.ui_now }
+}
+
+pub fn Game.toast(mut g: Game, art: u32, move title: str, move sub: str) {
+    g.hud.toast = .Some(Toast { art, title: move title, sub: move sub, at: g.ui_now })
+}
+
+/// Not enough coins.
+priv fn refuse_text(p: Perk, coins: u64) -> (str, str) {
+    let s = if p.cost() > 1 { "s" } else { "" }
+    ("${p.name()} costs ${p.cost()} coin$s", "You need ${p.cost() - coins} more. A strawberry cake pays 2.")
+}
+
+pub fn Game.refuse(mut g: Game, p: Perk) {
+    g.hud.refused = .Some(Refusal { perk: p, at: g.ui_now })
+    let (title, sub) = refuse_text(p, g.save.coins)
+    g.toast(p.icon(), move title, move sub)
+    g.play(.Nope, 1.0, 0.0)
+}
+
+pub fn Game.tick_hud(mut g: Game) {
+    if g.hud.welcome is .Some(at) && g.ui_now >= at {
+        g.hud.welcome = .None
+        g.toast(COIN, "A welcome gift: 3 coins", "Tap a perk below to spend them")
+    }
+    if g.hud.toast is .Some(t) && g.ui_now - t.at >= TOAST_LIFE { g.hud.toast = .None }
+    g.hud.sheet.settle(g.ui_now)
+}
+
+// ---------- layout ----------
+
+pub const PILL_PAD: f32 = 88.0
+
+pub fn coins_rect() -> Rect { Rect { x: 170.0, y: 1347.0, w: 120.0, h: 56.0 } }
+
+pub fn help_rect() -> Rect { Rect { x: 624.0, y: 1350.0, w: 44.0, h: 45.0 } }
+
+pub fn perk_rect(p: Perk) -> Rect { Rect { x: 306.0 + 104.0 * p.index().to_f32(), y: 1328.0, w: 92.0, h: 92.0 } }
+
+pub fn target_text(p: Perk) -> str { if p == .Pop { "Tap a dessert to pop it" } else { "Tap a dessert to upgrade it" } }
+
+/// The strip that says what the waiting perk wants, then its Cancel button.
+pub fn target_rects(m: Metrics, p: Perk) -> (Rect, Rect) {
+    let cancel_w = m.width(.W700, 24.0, "Cancel") + PILL_PAD
+    let w = std.f32.ceil(26.0 + m.width(.W600, 26.0, target_text(p)) + 16.0 + cancel_w + 8.0)
+    let x = 360.0 - w / 2.0
+    (Rect { x, y: 268.0, w, h: 80.0 }, Rect { x: x + w - 8.0 - cancel_w, y: 276.0, w: cancel_w, h: 64.0 })
+}
+
+pub const OVER_H: f32 = 701.0
+pub const SHARE_W: f32 = 236.0
+
+/// The game-over card, in window coordinates.
+pub fn over_rect(m: Metrics, v: View) -> Rect {
+    let w = std.f32.ceil(80.0 + SHARE_W + 16.0 + m.width(.W700, 30.0, "Play again") + PILL_PAD)
+    Rect { x: std.f32.floor((v.w - w) / 2.0), y: std.f32.floor((v.h - OVER_H) / 2.0), w, h: OVER_H }
+}
+
+pub fn share_rect(p: Rect) -> Rect { Rect { x: p.x + 40.0, y: p.y + 585.0, w: SHARE_W, h: 72.0 } }
+
+pub fn again_rect(p: Rect) -> Rect {
+    let x = p.x + 40.0 + SHARE_W + 16.0
+    Rect { x, y: p.y + 585.0, w: p.x + p.w - 40.0 - x, h: 72.0 }
+}
+
+/// The button at a window position, with whatever covers it taken into account.
+pub fn Game.button_at(g: Game, x: f32, y: f32) -> Option<Button> {
+    if g.hud.sheet.visible() {
+        let l = g.sheet_layout()
+        return if l.ok.has(x, y - l.top - g.hud.sheet.offset(g.ui_now)) { .Some(.GotIt) } else { .None }
+    }
+    if g.over {
+        let p = over_rect(g.metrics, g.view)
+        if share_rect(p).has(x, y) { return .Some(.Share) }
+        return if again_rect(p).has(x, y) { .Some(.Again) } else { .None }
+    }
+    let sx = x - g.view.ox
+    let sy = y - g.view.oy
+    if g.mode is .Some(p) && target_rects(g.metrics, p).1.has(sx, sy) { return .Some(.Cancel) }
+    if coins_rect().has(sx, sy) { return .Some(.Coins) }
+    if help_rect().has(sx, sy) { return .Some(.Help) }
+    for p in PERKS {
+        if perk_rect(p).has(sx, sy) { return .Some(.Perk(p)) }
+    }
+    .None
+}
+
+// ---------- input ----------
+// Positions are CSS pixels. `t` is the time of the input itself, in seconds.
+
+pub fn Game.pointer_down(mut g: Game, px: f32, py: f32, t: f64) {
+    let x = px / g.view.scale
+    let y = py / g.view.scale
+    if g.hud.sheet.visible() {
+        if g.hud.sheet.closing() { return }
+        let top = g.sheet_layout().top + g.hud.sheet.offset(g.ui_now)
+        if y < top {
+            g.hud.sheet.leave(g.ui_now, g.sheet_travel(), 0.0)
+            return
+        }
+        g.hud.sheet.grab(x, y, t)
+    }
+    let hit = g.button_at(x, y)
+    g.hud.pressed = hit
+    g.hud.held = hit is .Some(_)
+    if g.hud.held || g.over || g.hud.sheet.visible() { return }
+    let sx = x - g.view.ox
+    let sy = y - g.view.oy
+    if g.mode is .Some(p) && target_rects(g.metrics, p).0.has(sx, sy) { return }
+    if sy < 250.0 || sy > JAR_BOTTOM + 20.0 { return }
+    g.aiming = true
+    if g.mode is .None { g.aim(sx) }
+}
+
+/// `mouse` is false for a finger, which cannot hover.
+pub fn Game.pointer_move(mut g: Game, px: f32, py: f32, t: f64, mouse: bool) {
+    let x = px / g.view.scale
+    let y = py / g.view.scale
+    if g.hud.sheet.visible() && !g.hud.sheet.closing() {
+        if g.hud.sheet.drag(x, y, t, g.ui_now) { g.hud.pressed = .None }
+    }
+    let at = g.button_at(x, y)
+    g.hud.held = g.hud.pressed is .Some(_) && at == g.hud.pressed
+    g.hud.hover = if mouse { at } else { .None }
+    if g.over || g.paused() || g.mode is .Some(_) || g.hud.pressed is .Some(_) { return }
+    let sy = y - g.view.oy
+    if g.aiming || (mouse && sy > 250.0 && sy < JAR_BOTTOM) { g.aim(x - g.view.ox) }
+}
+
+pub fn Game.pointer_up(mut g: Game, px: f32, py: f32, t: f64) {
+    let x = px / g.view.scale
+    let y = py / g.view.scale
+    if g.hud.sheet.visible() && !g.hud.sheet.closing() {
+        g.hud.sheet.release(y, t, g.ui_now, g.sheet_travel(), g.sheet_layout().h)
+    }
+    let pressed = g.hud.pressed
+    g.hud.pressed = .None
+    g.hud.held = false
+    if pressed is .Some(b) {
+        if g.button_at(x, y) == pressed { g.click(b) }
+        return
+    }
+    if !g.aiming { return }
+    g.aiming = false
+    if g.over || g.paused() { return }
+    let sx = x - g.view.ox
+    if g.mode is .Some(_) {
+        let _ = g.use_perk_at(sx, y - g.view.oy)
+    } else {
+        g.aim(sx)
+        let _ = g.drop()
+    }
+}
+
+/// The browser took the pointer away (a system gesture, an alert): nothing was tapped.
+pub fn Game.pointer_cancel(mut g: Game) {
+    g.hud.pressed = .None
+    g.hud.held = false
+    g.aiming = false
+    if g.hud.sheet.visible() { g.hud.sheet.let_go(g.ui_now) }
+}
+
+pub fn Game.escape(mut g: Game) {
+    if !g.over && !g.paused() { g.cancel_perk() }
+}
+
+priv fn Game.click(mut g: Game, b: Button) {
+    if !(b is .Coins | .Help) { g.play(.Tap, 1.0, 0.0) }
+    match b {
+        .Coins | .Help => g.open_sheet(),
+        .Perk(p) => g.start_perk(p),
+        .Cancel => g.cancel_perk(),
+        .GotIt => g.hud.sheet.leave(g.ui_now, g.sheet_travel(), 0.0),
+        .Again => g.events.again(),
+        .Share => {
+            let message = g.share_text()
+            g.events.share(message, SHARE_URL)
+        }
+    }
+}
+
+pub fn Game.open_sheet(mut g: Game) {
+    g.play(.Tap, 1.0, 0.0)
+    g.show_coins(false)
+    g.cancel_perk()
+    g.aiming = false
+    g.hud.sheet.open(g.ui_now)
+}

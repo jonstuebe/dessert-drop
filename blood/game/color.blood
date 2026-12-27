@@ -1,0 +1,48 @@
+namespace game
+
+@derive(Copy)
+pub struct Color { pub r: f32, pub g: f32, pub b: f32, pub a: f32 }
+
+pub fn hex(rgb: u32) -> Color {
+    Color {
+        r: (rgb >> 16 & 255).to_f32() / 255.0,
+        g: (rgb >> 8 & 255).to_f32() / 255.0,
+        b: (rgb & 255).to_f32() / 255.0,
+        a: 1.0,
+    }
+}
+
+pub fn rgba(r: f32, g: f32, b: f32, a: f32) -> Color { Color { r, g, b, a } }
+
+pub fn white(a: f32) -> Color { Color { r: 1.0, g: 1.0, b: 1.0, a } }
+
+pub fn Color.fade(c: Color, a: f32) -> Color { Color { a: c.a * a, ..c } }
+
+pub fn Color.lightened(c: Color, k: f32) -> Color {
+    Color { r: lerp(c.r, 1.0, k), g: lerp(c.g, 1.0, k), b: lerp(c.b, 1.0, k), a: c.a }
+}
+
+pub fn Color.darkened(c: Color, k: f32) -> Color {
+    Color { r: c.r * (1.0 - k), g: c.g * (1.0 - k), b: c.b * (1.0 - k), a: c.a }
+}
+
+pub fn Color.mix(c: Color, d: Color, k: f32) -> Color {
+    Color { r: lerp(c.r, d.r, k), g: lerp(c.g, d.g, k), b: lerp(c.b, d.b, k), a: lerp(c.a, d.a, k) }
+}
+
+/// The colour without its alpha as 0xRRGGBB, which an f32 holds exactly.
+pub fn Color.packed(c: Color) -> f32 {
+    let r = (std.f32.clamp(c.r, 0.0, 1.0) * 255.0 + 0.5).to_u32()
+    let g = (std.f32.clamp(c.g, 0.0, 1.0) * 255.0 + 0.5).to_u32()
+    let b = (std.f32.clamp(c.b, 0.0, 1.0) * 255.0 + 0.5).to_u32()
+    (r << 16 | g << 8 | b).to_f32()
+}
+
+pub fn ink() -> Color { hex(0x4A2618) }
+pub fn muted() -> Color { hex(0x7A5648) }
+pub fn accent() -> Color { hex(0xE8427F) }
+pub fn accent_dark() -> Color { hex(0xA81F58) }
+pub fn surface() -> Color { hex(0xFFF9F2) }
+pub fn line_color() -> Color { hex(0xF1DCCB) }
+pub fn edge() -> Color { hex(0xE6CBB4) }
+pub fn gold_ink() -> Color { hex(0xA86B00) }

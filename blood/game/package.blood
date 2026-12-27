@@ -1,0 +1,5 @@
+Package {
+    name: "game"
+    deps: [Dep { name: "physics", source: .Path { path: "../physics" } }]
+    ffi: Ffi { symbols: ["game_*"] }
+}
