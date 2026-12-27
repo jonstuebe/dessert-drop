@@ -1,0 +1,131 @@
+namespace physics
+
+/// Handle to a dynamic body. Ids are never reused within a world; 0 is never a body.
+@derive(Copy, Eq)
+pub struct BodyId { raw: u64 }
+
+/// What `World.add_body` needs. `dessert(tier, x, y)` fills in everything as the game wants it.
+@derive(Copy)
+pub struct BodyDef {
+    /// Row of the baked shape table (0 = sprinkle .. 8 = wedding cake).
+    tier: u64
+    mass: f32
+    friction: f32 = 0.35
+    bounce: f32 = 0.1375
+    /// Added to the world's own damping (0.1 linear, 1.0 angular), as Godot does.
+    linear_damp: f32 = 0.15
+    angular_damp: f32 = 1.2
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// Radians, clockwise on screen (y points down).
+    angle: f32 = 0.0
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    /// Angular velocity, radians per second.
+    va: f32 = 0.0
+}
+
+/// A body's state, by value.
+@derive(Copy)
+pub struct Body {
+    id: BodyId
+    tier: u64
+    x: f32
+    y: f32
+    angle: f32
+    vx: f32
+    vy: f32
+    va: f32
+    asleep: bool
+}
+
+/// Two things that started touching during the last step.
+@derive(Copy)
+pub struct Contact {
+    a: BodyId
+    /// `None` when `a` touched a static box.
+    b: Option<BodyId>
+    /// Index of the static box when `b` is `None`.
+    wall: u64
+    /// Where they touch, in world space.
+    x: f32
+    y: f32
+    /// Velocities as the step began: just before the impact. Zero for a wall.
+    a_vx: f32
+    a_vy: f32
+    b_vx: f32
+    b_vy: f32
+    /// Velocities once the step was solved: just after the impact.
+    a_vx_after: f32
+    a_vy_after: f32
+    b_vx_after: f32
+    b_vy_after: f32
+}
+
+/// A physics world: gravity, static boxes and dynamic bodies. Units are game pixels,
+/// seconds and radians; y points down.
+pub struct World {
+    priv gravity: f32
+    priv bodies: Vec<Body>
+    priv events: Vec<Contact>
+}
+
+/// An empty world pulled down at `gravity` px/s^2 (the game uses 1750).
+pub fn World.new(gravity: f32) -> World {
+    World { gravity, bodies: [], events: [] }
+}
+
+/// Adds a static box centred on (`x`, `y`) and returns its index. All boxes together count as
+/// one wall for contact events, like the single StaticBody2D in the Godot game.
+pub fn World.add_box(mut w: World, x: f32, y: f32, width: f32, height: f32, friction: f32, bounce: f32) -> u64 { 0 }
+
+/// Adds a dynamic body, awake.
+pub fn World.add_body(mut w: World, def: BodyDef) -> BodyId { BodyId { raw: 0 } }
+
+/// Removes a body and wakes whatever touched it. False if the id is gone already.
+pub fn World.remove_body(mut w: World, id: BodyId) -> bool { false }
+
+/// The body's current state, or `None` once it has been removed.
+pub fn World.body(w: World, id: BodyId) -> Option<Body> { .None }
+
+/// How many bodies are in the world; `body_at(0..body_count())` visits them oldest first.
+pub fn World.body_count(w: World) -> u64 { w.bodies.len() }
+
+/// The `i`th oldest body. Traps past the end.
+pub fn World.body_at(w: World, i: u64) -> Body { w.bodies[i] }
+
+/// Setters wake the body. Each returns false if the id is gone.
+pub fn World.set_position(mut w: World, id: BodyId, x: f32, y: f32) -> bool { false }
+
+pub fn World.set_angle(mut w: World, id: BodyId, angle: f32) -> bool { false }
+
+pub fn World.set_velocity(mut w: World, id: BodyId, vx: f32, vy: f32) -> bool { false }
+
+pub fn World.set_angular_velocity(mut w: World, id: BodyId, va: f32) -> bool { false }
+
+pub fn World.wake(mut w: World, id: BodyId) -> bool { false }
+
+pub fn World.wake_all(mut w: World) {}
+
+/// Stops the world for good (game over): later steps do nothing and report nothing.
+pub fn World.freeze_all(mut w: World) {}
+
+/// Advances by `dt` seconds. Call it with the same `dt` (1/120) every time.
+pub fn World.step(mut w: World, dt: f32) {}
+
+/// Contacts that began in the last step; `contact(0..contact_count())`.
+pub fn World.contact_count(w: World) -> u64 { w.events.len() }
+
+pub fn World.contact(w: World, i: u64) -> Contact { w.events[i] }
+
+pub fn tier_count() -> u64 { 9 }
+
+/// Drawn size of a tier, in game pixels: `Tiers.radius` and `Tiers.size`.
+pub fn tier_radius(tier: u64) -> f32 { 0.0 }
+
+pub fn tier_width(tier: u64) -> f32 { 0.0 }
+
+pub fn tier_height(tier: u64) -> f32 { 0.0 }
+
+/// The definition `Dessert.setup` builds for a tier: mass, friction, bounce and damping.
+pub fn dessert(tier: u64, x: f32, y: f32) -> BodyDef { BodyDef { tier, mass: 1.0, x, y } }
