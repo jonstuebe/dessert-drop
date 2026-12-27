@@ -398,9 +398,8 @@ priv fn draw_over(g: Game, mut c: Canvas) {
     c.push(p.cx(), p.cy(), 0.0, k, k, 1.0)
     c.push(-p.cx(), -p.cy(), 0.0, 1.0, 1.0, 1.0)
     c.panel(p, card(surface(), 44.0, 10.0))
-    // The icing, title and trophy are laid out for a 540 px card and sit at its left, as in Godot.
-    let x = p.x + 270.0
-    c.image(ICING, p.x, p.y, 1.0)
+    let x = p.cx()
+    c.sprite(Sprite { art: ICING, x, y: p.y + 75.0, w: p.w, h: 150.0, tint: white(1.0) })
     c.label("The jar is full!", x, p.y + 14.0, TextStyle {
         font: .Title, size: 50.0, color: white(1.0), align: .Center, outline: 12.0, outline_color: accent_dark(),
         shadow_y: 4.0, shadow: hex(0x7C1440), shadow_outline: 12.0,
@@ -414,28 +413,25 @@ priv fn draw_over(g: Game, mut c: Canvas) {
     let grow = back_out(progress(now, at + 0.25, 0.5))
     c.sprite(Sprite { sx: grow, sy: grow, ..fitted(top.to_u32(), x, p.y + 238.0 - bob, 150.0, 150.0) })
 
-    let mid = p.cx()
     let biggest = "Biggest dessert: ${tier_name(top)}"
     let chip_w = std.f32.ceil(g.metrics.width(.W600, 24.0, biggest)) + 44.0
-    c.panel(Rect { x: mid - chip_w / 2.0, y: p.y + 340.0, w: chip_w, h: 40.0 }, pill(line_color(), line_color(), 0.0))
-    c.label(biggest, mid, p.y + 344.0, plain(.W600, 24.0, muted(), .Center))
+    c.panel(Rect { x: x - chip_w / 2.0, y: p.y + 340.0, w: chip_w, h: 40.0 }, pill(line_color(), line_color(), 0.0))
+    c.label(biggest, x, p.y + 344.0, plain(.W600, 24.0, muted(), .Center))
     let counted = lerp(0.0, g.score.to_f32(), progress(now, at + 0.2, 0.9)).to_u64()
-    c.label("$counted", mid, p.y + 384.0, TextStyle {
+    c.label("$counted", x, p.y + 384.0, TextStyle {
         font: .W700, size: 108.0, color: ink(), align: .Center, shadow_y: 5.0, shadow: edge(),
     })
-    c.label("points", mid, p.y + 498.0, plain(.W600, 22.0, muted(), .Center))
+    c.label("points", x, p.y + 498.0, plain(.W600, 22.0, muted(), .Center))
     if g.new_best {
-        c.label("★  New best score!  ★", mid, p.y + 530.0, plain(.W600, 26.0, accent(), .Center))
+        c.label("★  New best score!  ★", x, p.y + 530.0, plain(.W600, 26.0, accent(), .Center))
     } else {
-        c.label("Best: ${g.save.best}", mid, p.y + 530.0, plain(.W600, 26.0, muted(), .Center))
+        c.label("Best: ${g.save.best}", x, p.y + 530.0, plain(.W600, 26.0, muted(), .Center))
     }
     let share = share_rect(p)
     let y = draw_pill(g, mut c, share, .Share, PillLook { bg: white(1.0), fg: ink(), lip: edge(), size: 30.0, edge: 2.0 })
     let label = if now - g.hud.copied_at < 1.8 { "Copied!" } else { "Share" }
-    let text_w = g.metrics.width(.W700, 30.0, label)
-    let left = share.cx() - (24.8 + 12.0 + text_w) / 2.0
-    c.sprite(fitted(UI_SHARE, left + 12.4, y + 19.0, 24.8, 29.8))
-    c.label(label, left + 36.8, y, plain(.W700, 30.0, ink(), .Left))
+    c.sprite(fitted(UI_SHARE, share.x + 56.5, y + 19.0, 24.8, 29.8))
+    c.label(label, share.x + 136.5, y, plain(.W700, 30.0, ink(), .Center))
     draw_button(g, mut c, again_rect(p), .Again, "Play again", PillLook { bg: accent(), fg: white(1.0), lip: accent_dark(), size: 30.0 })
     c.pop()
     c.pop()
