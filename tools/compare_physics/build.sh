@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the comparison harness (blood/physics + harness/) to wasm: build.sh OUT.wasm
-# Needs blood 0.0.21 and wasm-ld: set BLOOD_WASM_LD, or have Rust installed (its rust-lld works
+# Needs blood 0.0.25 and wasm-ld: set BLOOD_WASM_LD, or have Rust installed (its rust-lld works
 # under the name wasm-ld).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -18,6 +18,6 @@ fi
 mkdir "$work/ws"
 cp -R "$root/blood/physics" "$work/ws/physics"
 cp -R "$here/harness" "$work/ws/harness"
-echo 'Workspace { members: ["physics", "harness"], toolchain: "0.0.21" }' >"$work/ws/workspace.blood"
+echo 'Workspace { members: ["physics", "harness"], toolchain: "0.0.25" }' >"$work/ws/workspace.blood"
 cd "$work/ws"
 blood build harness --target wasm32-unknown-unknown --emit cdylib -o "$out"

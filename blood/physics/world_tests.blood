@@ -419,7 +419,7 @@ test "the same drops always end the same, on every platform" {
         let b = w.body_at(i)
         for v in [b.x.to_bits(), b.y.to_bits(), b.angle.to_bits()] { hash = (hash ^ v.to_u64()).wrapping_mul(1099511628211) }
     }
-    assert hash == 10991587347976897312
+    assert hash == 14734492440879034393
 }
 
 test "freeze_all stops everything" {
