@@ -16,14 +16,14 @@ const OUT = path.join(ROOT, 'export/web');
 const CACHE = path.join(ROOT, '.cache');
 const PLATFORM = `${process.platform}-${process.arch}`;
 
-const BLOOD_VERSION = '0.0.21'; // also in blood/workspace.blood
+const BLOOD_VERSION = '0.0.25'; // also in mise.toml and blood/workspace.blood
 const BLOOD_URL = `https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-`;
 const WASI_URL = 'https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-';
 const DOWNLOADS = {
 	blood: {
-		'linux-x64': [`${BLOOD_URL}linux-x86_64.tar.gz`, 'd04da5052614a835d88a8b8f8e6a49d1a0351bdb8d20b0428f71d397247ab53c'],
-		'linux-arm64': [`${BLOOD_URL}linux-arm64.tar.gz`, '6b64e1616218c160e4d42788cf559bff881f454b457e60e7df96f60ffa298870'],
-		'darwin-arm64': [`${BLOOD_URL}macos-arm64.tar.gz`, '6e9ab48ee402bbec2d22ac5fcf414ab01d2fe5faec5a52c6204df1d299245f5a'],
+		'linux-x64': [`${BLOOD_URL}linux-x86_64.tar.gz`, '0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84'],
+		'linux-arm64': [`${BLOOD_URL}linux-arm64.tar.gz`, '68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249'],
+		'darwin-arm64': [`${BLOOD_URL}macos-arm64.tar.gz`, 'd480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566'],
 	},
 	'wasi-sdk': {
 		'linux-x64': [`${WASI_URL}x86_64-linux.tar.gz`, '92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72'],

@@ -29,14 +29,14 @@ npm run build      # writes export/web
 npm run preview    # serves it with wrangler
 ```
 
-The build needs only Node. It downloads what is missing (Blood 0.0.21, and Clang with wasm-ld from
+The build needs only Node. It downloads what is missing (Blood 0.0.25, and Clang with wasm-ld from
 wasi-sdk) into `.cache/`, at pinned versions with checked SHA-256 sums. To use your own, set `BLOOD`,
 or `BLOOD_WASM_LD` and `BLOOD_CC`.
 
 ## Test
 
 ```sh
-npm test                          # type-check and unit tests; needs `blood` 0.0.21 on PATH
+npm test                          # type-check and unit tests; needs `blood` 0.0.25 on PATH (`mise install` gets it)
 npm run build && npm run test:web # plays the built game in headless Chrome
 ```
 
