@@ -309,7 +309,7 @@ priv fn draw_badge(mut c: Canvas, p: Perk, x: f32, y: f32, look: Badge, cant: bo
     }
     let tint = if cant { hex(0xB4B4AE) } else if look == .Down { hex(0xDCDCDC) } else { white(1.0) }
     c.sprite(Sprite { art: p.icon(), x: 0.0, y: 0.0, w: a.w, h: a.h, tint, mix: if cant { .Grey } else { .Over } })
-    let st = plain(.W700, 21.0, if cant { hex(0x2E2A26) } else { hex(0x4A2208) }, .Center)
+    let st = plain(.W700, 21.0, if cant { hex(0x0E0C0A) } else { hex(0x4A2208) }, .Center)
     c.label("${p.cost()}", BADGE_X, BADGE_Y + 7.0 - ascent(.W700, 21.0), st)
     c.pop()
 }
@@ -329,6 +329,12 @@ priv fn nope_shift(g: Game, p: Perk) -> f32 {
     lerp(stops[i], stops[i + 1], t - i.to_f32())
 }
 
+/// A long coin count shrinks to the room between the coin and the end of the pill.
+pub fn coin_text_size(m: Metrics, count: str) -> f32 {
+    let room: f32 = 50.0
+    std.f32.min(32.0, 32.0 * room / m.width(.W700, 32.0, count))
+}
+
 priv fn draw_footer(g: Game, mut c: Canvas) {
     c.shade(NEXT_X + 5.0, FOOT_Y + 9.0, 122.0, 0.5)
     c.sprite(fitted(PLATE, NEXT_X, FOOT_Y, PLATE_W, PLATE_W))
@@ -343,7 +349,10 @@ priv fn draw_footer(g: Game, mut c: Canvas) {
     c.push(coins.cx(), coins.cy(), 0.0, b, b, 1.0)
     c.plate(COIN_PILL, Rect { x: -coins.w / 2.0, y: -coins.h / 2.0, w: coins.w, h: coins.h }.grown(5.0, 4.0))
     c.sprite(fitted(COIN, -30.0, 0.0, 50.0, 50.0))
-    c.label("${g.hud.coins_shown}", 24.0, -21.0, plain(.W700, 32.0, cream(), .Center))
+    let count = "${g.hud.coins_shown}"
+    let size = coin_text_size(g.metrics, count)
+    // smaller text stays centred on the same line
+    c.label(count, 24.0, -21.0 * size / 32.0, plain(.W700, size, cream(), .Center))
     c.pop()
 
     for p in PERKS {

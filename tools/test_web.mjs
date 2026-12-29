@@ -23,6 +23,9 @@ const ONLY = option('--only');
 const CHROME = process.env.CHROME
 	|| (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
 const CHECK_MS = 4 * 60 * 1000; // a check that takes longer has failed
+const REPLY_MS = 30 * 1000; // so has one whose browser does not answer
+// One browser for every check at once starves the machine, and then they time out.
+const AT_ONCE = Math.max(2, Math.min(6, Math.floor(os.availableParallelism() / 2)));
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, mobile: true };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -38,6 +41,8 @@ async function serve(dir) {
 		const type = { 'content-type': TYPES[path.extname(file).slice(1)] || 'application/octet-stream', 'cache-control': 'no-cache' };
 		if (!site.up) {
 			req.socket.destroy();
+		} else if (name === '/favicon.ico') {
+			res.writeHead(204).end(); // Chrome wants one for og.png, where checks start; the game has its own icons
 		} else if (fs.existsSync(file)) {
 			res.writeHead(200, type).end(fs.readFileSync(file));
 		} else if (fs.existsSync(`${file}.gz`)) {
@@ -53,10 +58,16 @@ async function serve(dir) {
 	return site;
 }
 
+// Browsers still open. An interrupted run must not leave them behind.
+const open = new Set();
+process.on('exit', () => open.forEach((proc) => proc.kill('SIGKILL')));
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
+
 async function openBrowser() {
 	const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dessert-drop-'));
 	const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
 		'--no-default-browser-check', '--hide-scrollbars', '--mute-audio', 'about:blank'], { stdio: 'ignore' });
+	open.add(proc);
 	const portFile = path.join(profile, 'DevToolsActivePort');
 	for (let i = 0; !fs.existsSync(portFile); i++) {
 		assert(i < 100, `${CHROME} did not start`);
@@ -79,6 +90,7 @@ async function openBrowser() {
 			const gone = new Promise((done) => proc.on('exit', done));
 			proc.kill('SIGKILL');
 			await gone;
+			open.delete(proc);
 			fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 		},
 	};
@@ -94,6 +106,7 @@ async function openPage(browser, url) {
 	socket.onmessage = ({ data }) => {
 		const m = JSON.parse(data);
 		if (m.id) {
+			if (!waiting.has(m.id)) return; // too late
 			const { done, fail } = waiting.get(m.id);
 			waiting.delete(m.id);
 			m.error ? fail(new Error(m.error.message)) : done(m.result);
@@ -106,8 +119,13 @@ async function openPage(browser, url) {
 		}
 	};
 	const send = (method, params = {}) => new Promise((done, fail) => {
-		waiting.set(++id, { done, fail });
-		socket.send(JSON.stringify({ id, method, params }));
+		const mine = ++id;
+		const timer = setTimeout(() => {
+			waiting.delete(mine);
+			fail(new Error(`The browser did not answer ${method} ${JSON.stringify(params).slice(0, 200)}`));
+		}, REPLY_MS);
+		waiting.set(mine, { done: (r) => { clearTimeout(timer); done(r); }, fail: (e) => { clearTimeout(timer); fail(e); } });
+		socket.send(JSON.stringify({ id: mine, method, params }));
 	});
 	for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await send(`${domain}.enable`);
 	await send('Emulation.setDeviceMetricsOverride', PHONE);
@@ -167,7 +185,7 @@ const LOOK = `(() => {
 		if (ops[i] === 8) texts.push(new TextDecoder().decode(bytes.slice(ops[i + 15], ops[i + 15] + ops[i + 16])));
 		if (ops[i] === 2 && ops[i + 1] === 13) inJar = true;
 		else if (ops[i] === 2 && ops[i + 1] === 14) inJar = false;
-		else if (ops[i] === 2 && inJar && ops[i + 1] < 9) desserts.push({ tier: ops[i + 1], x: ops[i + 2], y: ops[i + 3] });
+		else if (ops[i] === 2 && inJar && ops[i + 1] < 9) desserts.push({ tier: ops[i + 1], x: ops[i + 2], y: ops[i + 3], w: ops[i + 4], h: ops[i + 5] });
 	}
 	return { texts, desserts, score: Number(texts[texts.indexOf('Score') + 1]), best: Number(texts[texts.indexOf('Best') + 1]),
 		coins: Number(texts[texts.indexOf('Up next') + 1]) };
@@ -207,7 +225,6 @@ async function playing(browser, site, save) {
 	const page = await openPage(browser, `${site.url}og.png`);
 	await sleep(200);
 	await page.eval(`localStorage.clear(); localStorage.setItem('dd-save', ${JSON.stringify(encode(save))})`);
-	page.errors.length = 0; // og.png asks for a favicon; the game does not
 	await page.go(`${site.url}index.html`);
 	await page.until('window.dessertDrop');
 	await ready(page);
@@ -355,7 +372,6 @@ const checks = {
 				tx.oncomplete = () => { open.result.close(); done(); };
 			};
 		})`);
-		page.errors.length = 0;
 		await page.go(`${site.url}index.html`);
 		await page.until('window.dessertDrop');
 		await ready(page);
@@ -408,7 +424,6 @@ const checks = {
 		const page = await openPage(browser, `${site.url}og.png`);
 		await sleep(200);
 		await page.eval(`localStorage.clear(); new Promise((done) => { indexedDB.deleteDatabase('/userfs').onsuccess = done; })`);
-		page.errors.length = 0;
 		// the loading bar only ever moves forward
 		const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.bar = [];
 			new MutationObserver(() => { const p = document.getElementById('status-pct'); p && window.bar.push(parseInt(p.textContent, 10)); })
@@ -504,6 +519,179 @@ const checks = {
 		})()`);
 		assert(difference < 5, `the picture changed by ${difference}`);
 		assert(await page.eval(`dessertDrop.painter.vignette.getContext('2d').getImageData(0, 0, 1, 1).data[3] > 0`), 'the red glow must be redrawn too');
+		page.close();
+	},
+
+	async 'turned while loading'(browser, site) {
+		const page = await openPage(browser, `${site.url}og.png`);
+		// the first picture to be decoded waits for us
+		const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+			const { createImageBitmap } = window;
+			const gate = new Promise((open) => { window.openGate = open; });
+			window.createImageBitmap = async (...args) => { window.decoding = true; await gate; return createImageBitmap(...args); };
+		})()` });
+		await page.go(`${site.url}index.html`);
+		await page.until('window.decoding');
+		await page.eval(`window.turned = 0; addEventListener('resize', () => { window.turned++; })`);
+		await page.send('Emulation.setDeviceMetricsOverride', { ...PHONE, width: PHONE.height, height: PHONE.width });
+		await page.until('window.turned');
+		await page.eval('window.openGate()');
+		await ready(page);
+		await sleep(200);
+		await page.shot('turned-while-loading');
+		assert.deepEqual(await page.eval(`(() => {
+			const { width, height } = document.getElementById('canvas');
+			const { art, scale } = dessertDrop.painter;
+			return [width, height, art.scale === scale];
+		})()`), [PHONE.height * 2, PHONE.width * 2, true]);
+		await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+		assert.deepEqual(page.errors, []);
+		page.close();
+	},
+
+	async 'light stays put'(browser, site) {
+		const page = await playing(browser, site, { best: 40, reached: 8, coins: 99, earned: true });
+		// each kind of dessert as the game draws it in the jar: one, upgraded all the way
+		await drop(page, 360);
+		await skip(page, 2);
+		const sizes = {};
+		const note = async () => {
+			for (const d of (await look(page)).desserts) sizes[d.tier] = [d.w, d.h];
+		};
+		await note();
+		for (let i = 0; i < 8 && !sizes[8]; i++) {
+			const [d] = (await look(page)).desserts;
+			await page.tap(...at(564, 1393));
+			await page.tap(...at(d.x, d.y));
+			await skip(page, 2);
+			await note();
+		}
+		for (let i = 0; i < 40 && Object.keys(sizes).length < 9; i++) { // those smaller than the first
+			await drop(page, 90 + (i * 137) % 540);
+			await note();
+		}
+		assert.equal(Object.keys(sizes).length, 9, `saw ${Object.keys(sizes)}`);
+
+		const screens = [[375, 667, 2], [390, 844, 3], [402, 874, 3], [1440, 900, 1], [1440, 900, 2]];
+		for (const [width, height, deviceScaleFactor] of screens) {
+			await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile: width < 1000 });
+			await page.until(`innerWidth === ${width} && devicePixelRatio === ${deviceScaleFactor} && dessertDrop.painter.canvas.width === ${width * deviceScaleFactor}
+				&& dessertDrop.painter.art.scale === dessertDrop.painter.scale`);
+			// How much brighter a dessert's upper left half is than its lower right one, of 255. Averaged with
+			// the same dessert half a turn further, so that its own colours cancel out and the light is left.
+			const lights = await page.eval(`(() => {
+				const { painter } = dessertDrop;
+				const view = painter.scale / painter.dpr;
+				const c = painter.canvas.getContext('2d');
+				return Object.entries(${JSON.stringify(sizes)}).map(([tier, [w, h]]) => {
+					const n = 2 * Math.ceil(Math.hypot(w, h) * painter.scale / 2);
+					const mid = n / 2 / painter.scale;
+					const slope = (rot) => {
+						painter.run(new Float32Array([1, view, 6, 0, 0, 2 * mid, 2 * mid, 0x808080, 1, 2, Number(tier), mid, mid, w, h, rot, 1, 1, 0xffffff, 1, 0]), new Uint8Array());
+						const px = c.getImageData(0, 0, n, n).data;
+						let sum = 0, seen = 0;
+						for (let i = 0; i < px.length; i += 4) {
+							if (px[i] === 128 && px[i + 1] === 128 && px[i + 2] === 128) continue;
+							seen++;
+							const side = Math.sign(n - 1 - i / 4 % n - Math.floor(i / 4 / n));
+							sum += side * (px[i] + px[i + 1] + px[i + 2]) / 3;
+						}
+						return 2 * sum / seen;
+					};
+					return [0, Math.PI / 4, Math.PI / 2, 3 * Math.PI / 4].map((rot) => (slope(rot) + slope(rot + Math.PI)) / 2);
+				});
+			})()`);
+			lights.forEach((turns, tier) => assert(turns.every((v) => v > 5),
+				`dessert ${tier} at ${width} px, ${deviceScaleFactor}x: its light turns with it (${turns.map((v) => v.toFixed(1))})`));
+		}
+		assert.deepEqual(page.errors, []);
+		page.close();
+	},
+
+	async 'frames and greys'(browser, site) {
+		const page = await playing(browser, site, { best: 40, reached: 3, coins: 2, earned: true });
+		await drop(page, 360);
+		await skip(page, 2);
+		await page.tap(...at(356, 1393));
+		await sleep(300);
+		assert((await look(page)).texts.includes('Tap a dessert to pop it'));
+		// the [r, g, b] on screen from one stage point to another on its right
+		const row = async (x0, x1, y) => {
+			const [[left, top], [right]] = [at(x0, y), at(x1, y)];
+			const d = PHONE.deviceScaleFactor;
+			return page.eval(`(() => {
+				const { data } = document.getElementById('canvas').getContext('2d').getImageData(${Math.round(left * d)}, ${Math.round(top * d)}, ${Math.round((right - left) * d)}, 1);
+				return Array.from({ length: data.length / 4 }, (_, i) => [...data.slice(4 * i, 4 * i + 3)]);
+			})()`);
+		};
+		const brass = ([r, g, b]) => r > 170 && g > 120 && r - b > 70;
+		for (const [what, x, y] of [['Score', 447, 68], ['Best', 582, 68], ['the message', 120, 308], ['the hint', 128, 842]]) {
+			const seen = await row(x - 8, x + 8, y);
+			assert(seen.some(brass), `${what} has no brass rim: ${seen.join(' ')}`);
+		}
+		const pill = await row(279, 283, 1393);
+		assert(pill.every(([r, g, b]) => g < 70 && r > b), `the coins have no pill: ${pill.join(' ')}`);
+		// the rings of Pop and Sweep, which 2 coins pay for, and of Upgrade, which they do not
+		const colourful = async (x) => Math.max(...(await row(x - 46, x - 40, 1393)).map((c) => Math.max(...c) - Math.min(...c)));
+		assert(await colourful(356) > 80, 'Pop must be in colour');
+		assert(await colourful(460) > 80, 'Sweep must be in colour');
+		const ring = await row(521, 525, 1391);
+		assert(ring.every((c) => Math.max(...c) - Math.min(...c) < 12), `Upgrade must be grey: ${ring.join(' ')}`);
+		assert.deepEqual(page.errors, []);
+		page.close();
+	},
+
+	async 'large on the card'(browser, site) {
+		const page = await playing(browser, site, { best: 40, reached: 3, coins: 2, earned: true });
+		// How far each dessert the game-over card shows larger than the jar is from its file at that size,
+		// per colour channel, of 255: enlarged from the jar's copy it is blurred.
+		const off = await page.eval(`(async () => {
+			const { painter } = dessertDrop;
+			const { scale } = painter;
+			const c = painter.canvas.getContext('2d');
+			const larger = painter.art.items.filter((item) => item.frames > 1 && item.most > item.turning);
+			return Promise.all(larger.map(async (item) => {
+				const file = await createImageBitmap(item.blob);
+				const w = Math.round(item.most * scale), h = Math.round(w * item.h / item.w);
+				const own = new OffscreenCanvas(w, h).getContext('2d');
+				own.fillStyle = '#808080';
+				own.fillRect(0, 0, w, h);
+				own.imageSmoothingQuality = 'high';
+				own.drawImage(file, 0, 0, file.width / item.cols, file.height / Math.ceil(item.frames / item.cols), 0, 0, w, h);
+				const a = own.getImageData(0, 0, w, h).data;
+				const [gw, gh] = [w / scale, h / scale];
+				painter.run(new Float32Array([1, scale / painter.dpr, 6, 0, 0, gw + 9, gh + 9, 0x808080, 1,
+					2, painter.art.items.indexOf(item), gw / 2, gh / 2, gw, gh, 0, 1, 1, 0xffffff, 1, 0]), new Uint8Array());
+				const b = c.getImageData(0, 0, w, h).data;
+				return [item.file, a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / (3 * w * h)];
+			}));
+		})()`);
+		assert(off.length >= 3, `only ${off.length} desserts are larger on the card`);
+		for (const [file, v] of off) assert(v < 0.5, `${file} is not drawn from a picture of its size (${v.toFixed(2)})`);
+		page.close();
+	},
+
+	async 'old bitmaps go'(browser, site) {
+		const page = await playing(browser, site, { best: 40, reached: 3, coins: 2, earned: true });
+		const r = await page.eval(`(() => {
+			const { painter, game } = dessertDrop;
+			const [ops, text] = game.read(0).map((a) => a.slice());
+			const run = (n) => { for (let i = 0; i < n; i++) painter.run(ops, text); };
+			run(3); // the scenery is a picture of its own from the second frame on
+			const inUse = [...painter.bitmaps].filter(([, b]) => b.drawn === painter.frames);
+			painter.bitmap('used once', 100, 100, () => {});
+			run(100);
+			const soon = painter.bitmaps.has('used once');
+			run(300);
+			const left = [...painter.bitmaps.values()];
+			return {
+				soon, later: painter.bitmaps.has('used once'), inUse: inUse.length,
+				rebuilt: inUse.filter(([key, b]) => painter.bitmaps.get(key) !== b).map(([key]) => key),
+				miscounted: painter.pixels - left.reduce((n, b) => n + b.width * b.height, 0),
+			};
+		})()`);
+		assert(r.inUse > 5, `a frame uses ${r.inUse} bitmaps`);
+		assert.deepEqual(r, { soon: true, later: false, inUse: r.inUse, rebuilt: [], miscounted: 0 });
 		page.close();
 	},
 
@@ -640,10 +828,11 @@ const checks = {
 	},
 };
 
-// Each check has its own server and browser, so they run side by side.
-const results = await Promise.all(Object.entries(checks).filter(([name]) => !ONLY || name === ONLY).map(async ([name, check]) => {
+// Each check has its own server and browser, so they can run side by side.
+async function run(name, check) {
 	const site = await serve(BUILD);
 	const start = Date.now();
+	const took = () => `${((Date.now() - start) / 1000).toFixed(1)} s`;
 	let browser;
 	let timer;
 	try {
@@ -652,21 +841,33 @@ const results = await Promise.all(Object.entries(checks).filter(([name]) => !ONL
 			timer = setTimeout(() => fail(new Error(`Not done after ${CHECK_MS / 1000} s`)), CHECK_MS);
 		});
 		if (await Promise.race([check(browser, site), late])) {
-			return 'not run';
+			return { name, what: 'not run' };
 		}
-		console.log(`ok  ${name}  ${((Date.now() - start) / 1000).toFixed(1)} s`);
-		return 'ok';
+		console.log(`ok  ${name}  ${took()}`);
+		return { name, what: 'ok' };
 	} catch (err) {
-		console.log(`FAILED  ${name}\n${err.stack}`);
-		return 'failed';
+		console.log(`FAILED  ${name}  ${took()}`);
+		return { name, what: 'failed', err };
 	} finally {
 		clearTimeout(timer);
 		site.close();
 		await browser?.close();
 	}
+}
+
+const queue = Object.entries(checks).filter(([name]) => !ONLY || name === ONLY);
+const results = [];
+await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+	while (queue.length) results.push(await run(...queue.shift()));
 }));
-const count = (what) => results.filter((r) => r === what).length;
+const count = (what) => results.filter((r) => r.what === what).length;
+for (const { name, err } of results.filter((r) => r.what === 'failed')) {
+	console.log(`\n---------- FAILED: ${name} ----------\n${err.stack}`);
+}
 console.log(`\n${count('ok')} ok, ${count('failed')} failed, ${count('not run')} not run`);
+if (count('failed')) {
+	console.log(`FAILED: ${results.filter((r) => r.what === 'failed').map((r) => r.name).join(', ')}`);
+}
 if (count('not run')) {
 	console.log(`
 ************************************************************************
